@@ -65,7 +65,24 @@
       salesSay: "Today's sales {total}, {n} bills",
       lowTitle: 'Low stock', lowSay: 'Low stock: {list}', lowNone: 'Nothing is running low',
       expiryTitle: 'Expiring soon', expirySay: 'Expiring soon: {list}', expiryNone: 'Nothing expires in the next 90 days',
-      close: 'Close'
+      close: 'Close',
+      // Step 4.7 — stock in, new medicines, edits, CSV
+      stockInTitle: 'Stock in', confirmStock: 'Confirm stock', stockInAsk: '{n} items to add to stock. Confirm?',
+      stockInDone: 'Stock added. {list}.', stockNowItem: '{name} now {n} {unit}', stockInSaved: 'Purchase #{no} saved',
+      stockInCancelled: 'Stock entry cancelled',
+      newItemTitle: 'New medicine', addItem: 'Add medicine', addNewMedicine: 'Add new medicine',
+      newItemAsk: 'New medicine: {name}, {price}, {stock}. Confirm?', newItemMissing: 'Please fill in the name and MRP',
+      newItemDone: 'New medicine added: {name}', itemExists: 'This medicine is already there: {name}. Add stock to it instead?',
+      addStockToExisting: 'Add stock to it',
+      fieldBrand: 'Name', fieldStrength: 'Strength', fieldForm: 'Form', fieldPack: 'Pack', fieldPackSize: 'Units per pack',
+      fieldPrice: 'MRP (₹)', fieldStock: 'Stock (packs)', fieldBatch: 'Batch', fieldExpiry: 'Expiry (YYYY-MM)',
+      fieldRx: 'Prescription', rxUnknown: 'Not set', rxYes: 'Needed', rxNo: 'Not needed',
+      edit: 'Edit', save: 'Save', savedItem: 'Saved',
+      uploadCsv: 'Upload purchase list (CSV)', csvTitle: 'Purchase list',
+      csvSummary: '{n} rows · {ok} matched · {unsure} need a choice', csvChoose: '— choose —',
+      csvPickFor: 'Medicine for {name}', csvAddAll: 'Add all', csvDone: 'Stock added for {n} medicines',
+      csvNothing: 'Nothing selected to add', csvTooBig: 'The file is bigger than 2 MB',
+      purchasesToday: 'Stock in today', purchasesNone: 'No stock added today'
     },
     hinglish: {
       speechLang: 'Awaaz',
@@ -115,7 +132,23 @@
       salesSay: 'Aaj ki sale {total}, {n} bill',
       lowTitle: 'Kam stock', lowSay: 'Kam stock: {list}', lowNone: 'Koi dawai kam nahi hai',
       expiryTitle: 'Jaldi expire', expirySay: 'Jaldi expire: {list}', expiryNone: 'Koi dawai jaldi expire nahi ho rahi',
-      close: 'Band karein'
+      close: 'Band karein',
+      stockInTitle: 'Stock aaya', confirmStock: 'Stock confirm karein', stockInAsk: '{n} item ka stock. Confirm karein?',
+      stockInDone: 'Stock add ho gaya. {list}.', stockNowItem: '{name} ab {n} {unit}', stockInSaved: 'Purchase #{no} save ho gaya',
+      stockInCancelled: 'Stock entry radd',
+      newItemTitle: 'Naya item', addItem: 'Item add karein', addNewMedicine: 'Naya item jodein',
+      newItemAsk: 'Naya item: {name}, {price}, {stock}. Confirm karein?', newItemMissing: 'Naam aur MRP bhariye',
+      newItemDone: 'Naya item add ho gaya: {name}', itemExists: 'Yeh item pehle se hai: {name}. Iska stock add karein?',
+      addStockToExisting: 'Iska stock add karein',
+      fieldBrand: 'Naam', fieldStrength: 'Strength', fieldForm: 'Form', fieldPack: 'Pack', fieldPackSize: 'Ek pack mein',
+      fieldPrice: 'MRP (₹)', fieldStock: 'Stock (pack)', fieldBatch: 'Batch', fieldExpiry: 'Expiry (YYYY-MM)',
+      fieldRx: 'Parchi', rxUnknown: 'Pata nahi', rxYes: 'Zaroori', rxNo: 'Zaroori nahi',
+      edit: 'Edit', save: 'Save karein', savedItem: 'Save ho gaya',
+      uploadCsv: 'Purchase list upload (CSV)', csvTitle: 'Purchase list',
+      csvSummary: '{n} line · {ok} mil gaye · {unsure} chunna hai', csvChoose: '— chunein —',
+      csvPickFor: '{name} ke liye dawai', csvAddAll: 'Sab add karein', csvDone: 'Stock add ho gaya: {n} item',
+      csvNothing: 'Kuch chuna nahi', csvTooBig: 'File 2 MB se badi hai',
+      purchasesToday: 'Stock aaya aaj', purchasesNone: 'Aaj koi stock nahi aaya'
     },
     hi: {
       speechLang: 'आवाज़',
@@ -165,7 +198,23 @@
       salesSay: 'आज की बिक्री {total}, {n} बिल',
       lowTitle: 'कम स्टॉक', lowSay: 'कम स्टॉक: {list}', lowNone: 'कोई दवाई कम नहीं है',
       expiryTitle: 'जल्दी एक्सपायर', expirySay: 'जल्दी एक्सपायर: {list}', expiryNone: 'कोई दवाई जल्दी एक्सपायर नहीं हो रही',
-      close: 'बंद करें'
+      close: 'बंद करें',
+      stockInTitle: 'स्टॉक आया', confirmStock: 'स्टॉक कन्फर्म करें', stockInAsk: '{n} आइटम का स्टॉक। कन्फर्म करें?',
+      stockInDone: 'स्टॉक जुड़ गया। {list}।', stockNowItem: '{name} अब {n} {unit}', stockInSaved: 'खरीद #{no} सेव हो गई',
+      stockInCancelled: 'स्टॉक एंट्री रद्द',
+      newItemTitle: 'नया आइटम', addItem: 'आइटम जोड़ें', addNewMedicine: 'नया आइटम जोड़ें',
+      newItemAsk: 'नया आइटम: {name}, {price}, {stock}। कन्फर्म करें?', newItemMissing: 'नाम और MRP भरिए',
+      newItemDone: 'नया आइटम जुड़ गया: {name}', itemExists: 'यह आइटम पहले से है: {name}। इसका स्टॉक जोड़ें?',
+      addStockToExisting: 'इसका स्टॉक जोड़ें',
+      fieldBrand: 'नाम', fieldStrength: 'स्ट्रेंथ', fieldForm: 'प्रकार', fieldPack: 'पैक', fieldPackSize: 'एक पैक में',
+      fieldPrice: 'MRP (₹)', fieldStock: 'स्टॉक (पैक)', fieldBatch: 'बैच', fieldExpiry: 'एक्सपायरी (YYYY-MM)',
+      fieldRx: 'पर्ची', rxUnknown: 'पता नहीं', rxYes: 'ज़रूरी', rxNo: 'ज़रूरी नहीं',
+      edit: 'बदलें', save: 'सेव करें', savedItem: 'सेव हो गया',
+      uploadCsv: 'खरीद सूची अपलोड (CSV)', csvTitle: 'खरीद सूची',
+      csvSummary: '{n} लाइन · {ok} मिल गए · {unsure} चुनना है', csvChoose: '— चुनें —',
+      csvPickFor: '{name} के लिए दवाई', csvAddAll: 'सब जोड़ें', csvDone: '{n} आइटम का स्टॉक जुड़ गया',
+      csvNothing: 'कुछ चुना नहीं', csvTooBig: 'फ़ाइल 2 MB से बड़ी है',
+      purchasesToday: 'आज आया स्टॉक', purchasesNone: 'आज कोई स्टॉक नहीं आया'
     }
   };
 

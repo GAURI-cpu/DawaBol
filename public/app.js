@@ -30,6 +30,9 @@
     listening: false,
     recognition: null,
     nextKey: 1,
+    stockIn: [],               // purchase lines waiting for confirm: [{ key, item, qty, unit, batch, expiry, price }]
+    newItem: null,             // new-medicine card values (or null)
+    focus: 'bill',             // what the chemist worked on last: "bill" or "stockin" (for replies and "haan")
     customer: '',              // optional customer name for this bill ("Sharma ji")
     info: null,                // answer panel for shop questions: { title, rows: [text] }
     warnings: [],              // double-dose warnings from /api/check
@@ -107,6 +110,9 @@
     if (options && options.body !== undefined) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(options.body);
+    } else if (options && options.text !== undefined) {
+      opts.headers['Content-Type'] = 'text/csv; charset=utf-8';
+      opts.body = options.text;
     }
     let res;
     try { res = await fetch(API + path, opts); }
@@ -195,7 +201,13 @@
   // Remove a line and any question about it.
   function removeLine(key) {
     state.lines = state.lines.filter(l => l.key !== key);
+    state.stockIn = state.stockIn.filter(l => l.key !== key);
     state.questions = state.questions.filter(q => !(q.type === 'qty' && q.lineKey === key));
+  }
+
+  // A line by key, on the bill or on the stock-in card.
+  function findLine(key) {
+    return state.lines.find(l => l.key === key) || state.stockIn.find(l => l.key === key);
   }
 
   // Start a fresh, empty bill (used by Cancel, New bill and "naya bill").
@@ -230,7 +242,7 @@
   // The text of a question, built in the current UI language.
   function promptFor(q) {
     if (q.type === 'qty') {
-      const line = state.lines.find(l => l.key === q.lineKey);
+      const line = findLine(q.lineKey);
       if (!line) return '';
       const name = shortName(line.item);
       if (line.unit === 'tab') return t('askQtyTab', { name });
@@ -256,6 +268,7 @@
   // The chemist chose an option (by voice or by tapping): add it and learn the spoken name.
   async function chooseOption(q, item) {
     dropQuestion(q);
+    if (q.target === 'stockin') return addStockInLine(item, q.segment, true);
     addFromSegment(item, q.segment, true);
     if (!q.salt) await learnAlias(q.segment, item);   // a salt name is not a nickname for one brand
   }
@@ -274,7 +287,7 @@
       // "Pan D ek strip" is a new order, not an answer, even though it contains "ek".
       if (P.parse(text).some(s => s.spokenName)) return false;
       const n = P.readNumber(text);
-      const line = state.lines.find(l => l.key === q.lineKey);
+      const line = findLine(q.lineKey);
       if (!(n > 0) || !line) return false;
       // "5 goli" also changes the unit to tablets; "2 patte" changes it back to packs.
       const said = P.readSegment(text);
@@ -340,6 +353,7 @@
 
   // Match every spoken medicine at once, then add them in the order they were said.
   async function addSegments(segments) {
+    state.focus = 'bill';
     const [results, saltNames] = await Promise.all([Promise.all(segments.map(fetchMatch)), loadSaltNames()]);
     for (let i = 0; i < segments.length; i++) await applyMatch(segments[i], results[i], saltNames);
   }
@@ -466,8 +480,16 @@
    * ================================================================ */
 
   async function runCommand(cmd) {
-    if (cmd === 'confirm') return confirmBill();
-    if (cmd === 'cancel') { resetBill(); return say(t('cancelled')); }
+    if (cmd === 'confirm') {
+      if (state.newItem) return confirmNewItem();
+      if (state.stockIn.length && (state.focus === 'stockin' || !state.lines.length)) return confirmStockIn();
+      return confirmBill();
+    }
+    if (cmd === 'cancel') {
+      if (state.newItem) { state.newItem = null; render(); return say(t('cancelled')); }
+      if (state.stockIn.length && (state.focus === 'stockin' || !state.lines.length)) { cancelStockIn(); return say(t('stockInCancelled')); }
+      resetBill(); return say(t('cancelled'));
+    }
     if (cmd === 'cheaper') return swapToCheaper(state.lines[state.lines.length - 1]);
     if (cmd === 'removeLast') {
       const last = state.lines[state.lines.length - 1];
@@ -527,6 +549,7 @@
     render();
     let text = '';
     if (state.questions.length) text = spokenPrompt(state.questions[0]);
+    else if (state.stockIn.length && (state.focus === 'stockin' || !state.lines.length)) text = stockInPrompt();
     else if (state.lines.length) {
       const n = state.lines.length;
       text = t(n === 1 ? 'summaryOne' : 'summary', { n, total: money(billTotal()) });
@@ -553,13 +576,16 @@
     const cmd = P.detectCommand(text);
     const repeatName = cmd ? null : P.detectRepeat(text);
     const query = cmd || repeatName ? null : P.detectQuery(text);
+    const newItem = cmd || repeatName || query ? null : P.detectNewItem(text);
+    const stockIn = cmd || repeatName || query || newItem ? null : P.detectStockIn(text);
+    const special = repeatName || query || newItem || stockIn;   // not an answer to a pending question
 
     // A new order after a saved bill starts a fresh bill (a question about the shop does not).
-    if (state.saved && !cmd && !query) resetBill();
+    if (state.saved && !cmd && !query && !newItem && !stockIn) resetBill();
 
     // 1) A pending question gets the first chance (unless this is clearly a repeat or a shop question).
     const q = state.questions[0];
-    if (q && !repeatName && !query && await answerQuestion(q, text)) return finishReply();
+    if (q && !special && await answerQuestion(q, text)) return finishReply();
 
     // 2) Commands: haan / naya bill / last hatao / sasta wala.
     if (cmd) { await runCommand(cmd); return; }
@@ -569,6 +595,12 @@
 
     // 4) "Dolo 650 kitna bacha hai", "aaj kitni sale hui" ...
     if (query) return answerQuery(query);
+
+    // 5) "Naya item: Sugar Free Gold, 100 pellets, MRP 185, das dabbe"
+    if (newItem) return startNewItem(newItem);
+
+    // 6) "Stock aaya: Telma 40 bees patte, batch T234, expiry March 2028"
+    if (stockIn) return startStockIn(stockIn.lines);
 
     // 5) A new order, maybe with a customer name: "Sharma ji ke liye Telma 40 ek patta".
     state.info = null;
@@ -733,6 +765,373 @@
     return line.unit === 'tab' ? line.qty / (line.item.packSize || 1) : line.qty;
   }
 
+  /* ================================================================ *
+   * Stock-in (purchase entry)
+   * ================================================================ */
+
+  // Match every spoken item, then fill the green "Stock aaya" card (questions if unsure).
+  async function startStockIn(segments) {
+    state.info = null;
+    state.focus = 'stockin';
+    const named = segments.filter(sg => sg.spokenName);
+    if (!named.length) return say(t('notUnderstood'));
+    const results = await Promise.all(named.map(fetchMatch));
+    named.forEach((segment, i) => {
+      const candidates = results[i];
+      if (!candidates) return;
+      const d = P.decide(candidates, segment);
+      if (d.status === 'ok') addStockInLine(d.item, segment, false);
+      else if (d.status === 'choose') state.questions.push({ id: nextQuestionId++, type: 'choose', target: 'stockin', segment, options: d.options });
+      else {
+        UI.showToast(t('notFound', { name: segment.spokenName }), 'warn');
+        if (d.options && d.options.length) {
+          state.questions.push({ id: nextQuestionId++, type: 'notfound', target: 'stockin', segment, options: d.options.slice(0, 3) });
+        }
+      }
+    });
+    return finishReply();
+  }
+
+  // Put one bought item on the stock-in card (with its batch / expiry / price if said).
+  function addStockInLine(item, segment, first) {
+    state.focus = 'stockin';
+    const line = {
+      key: state.nextKey++, item, qty: segment.qtyMissing ? 1 : segment.qty, unit: segment.unit || 'pack',
+      batch: segment.batch || '', expiry: segment.expiry || '', price: segment.price || null
+    };
+    state.stockIn.push(line);
+    if (segment.qtyMissing) askQty(line, first);
+    return line;
+  }
+
+  // "Teen item ka stock. Confirm karein?"
+  function stockInPrompt() {
+    const n = state.stockIn.length;
+    const words = SPOKEN_NUMBERS[UI.getLang()];
+    const word = words && n <= 10 ? words[n] : String(n);
+    return t('stockInAsk', { n: word.charAt(0).toUpperCase() + word.slice(1) });
+  }
+
+  function cancelStockIn() {
+    state.stockIn = [];
+    state.focus = 'bill';
+    state.questions = state.questions.filter(q => q.target !== 'stockin');
+    render();
+  }
+
+  // Save the stock-in card on the server and say the new stock of up to 3 items.
+  async function confirmStockIn() {
+    if (state.questions.length) { render(); return say(spokenPrompt(state.questions[0])); }
+    const lines = state.stockIn.map(l => {
+      const line = { id: l.item.id, qty: l.qty, unit: l.unit };
+      if (l.batch) line.batch = l.batch;
+      if (l.expiry) line.expiry = l.expiry;
+      if (l.price) line.price = l.price;
+      return line;
+    });
+    const res = await api('/api/stock-in', { method: 'POST', body: { lines } });
+    if (res.status !== 201) { UI.showToast(res.data.error || t('error'), 'error'); return say(res.data.error || t('error')); }
+    const now = res.data.stockNow || {};
+    // Keep the bill's copies of these items up to date (stock, and price/batch/expiry if changed).
+    state.stockIn.forEach(l => {
+      state.lines.filter(b => b.item.id === l.item.id).forEach(b => {
+        b.item = Object.assign({}, b.item, { stock: now[l.item.id] }, l.price ? { price: l.price } : {});
+      });
+    });
+    const said = state.stockIn.slice(0, 3).map(l => t('stockNowItem', {
+      name: shortName(l.item), n: formatQty(now[l.item.id]), unit: unitWord(l.item, 'pack', now[l.item.id])
+    }));
+    state.stockIn = [];
+    state.focus = 'bill';
+    stockDirty = true;
+    render();
+    UI.showToast(t('stockInSaved', { no: res.data.purchaseNo }), 'ok');
+    return say(t('stockInDone', { list: said.join(', ') }));
+  }
+
+  // Draw the green stock-in card: item, +qty, batch, expiry, price, remove.
+  function renderStockIn() {
+    const card = $('stockin-card');
+    const list = $('stockin-lines');
+    if (!card || !list) return;
+    card.hidden = !state.stockIn.length;
+    clear(list);
+    state.stockIn.forEach(line => {
+      const li = el('li', 'bill-line stockin-line');
+      const top = el('div', 'line-top');
+      top.appendChild(el('span', 'line-name', displayName(line.item)));
+      li.appendChild(top);
+      li.appendChild(el('span', 'line-amount stockin-qty', `+${formatQty(line.qty)} ${unitWord(line.item, line.unit, line.qty)}`));
+      const remove = button('line-remove', '×', () => { removeLine(line.key); return finishReply(); });
+      remove.setAttribute('aria-label', t('removeItem', { name: displayName(line.item) }));
+      li.appendChild(remove);
+      const meta = el('div', 'line-meta');
+      const bits = [];
+      if (line.batch) bits.push(`${t('batch')} ${line.batch}`);
+      if (line.expiry) bits.push(`${t('exp')} ${line.expiry}`);
+      bits.push(`MRP ${money(line.price || line.item.price)}`);
+      bits.push(`${t('inStock')}: ${formatQty(line.item.stock)}`);
+      meta.appendChild(el('span', 'unit-price', bits.join(' · ')));
+      li.appendChild(meta);
+      list.appendChild(li);
+    });
+  }
+
+  /* ================================================================ *
+   * New medicine (not in the list yet)
+   * ================================================================ */
+
+  const FORM_CHOICES = ['tablet', 'capsule', 'syrup', 'injection', 'cream', 'gel', 'drops', 'inhaler', 'spray', 'powder', 'solution', 'lotion', 'other'];
+  const PACK_CHOICES = ['strip', 'box', 'bottle', 'tube', 'sachet', 'pack'];
+
+  // Empty values for the new-medicine form.
+  function blankItem() {
+    return { brand: '', strength: '', form: 'tablet', pack: 'strip', packSize: 10, price: '', stock: 0, batch: '', expiry: '', rx: null };
+  }
+
+  // Build the editable new-medicine form inside `box`. Every change is written back into `values`.
+  function buildItemForm(box, values) {
+    clear(box);
+    const grid = el('div', 'form-grid');
+    const field = (key, labelKey, type, extra) => {
+      const wrap = el('label', 'field');
+      wrap.appendChild(el('span', 'field-label', t(labelKey)));
+      let input;
+      if (type === 'select') {
+        input = el('select');
+        extra.forEach(([value, text]) => {
+          const opt = el('option', '', text);
+          opt.value = value;
+          input.appendChild(opt);
+        });
+        input.value = values[key] === null ? '' : String(values[key]);
+      } else {
+        input = el('input');
+        input.type = type;
+        if (type === 'number') { input.min = '0'; input.step = 'any'; input.inputMode = 'decimal'; }
+        if (extra) input.placeholder = extra;
+        input.value = values[key] === null || values[key] === undefined ? '' : String(values[key]);
+      }
+      input.addEventListener('input', () => { values[key] = input.value; });
+      input.addEventListener('change', () => { values[key] = input.value; });
+      wrap.appendChild(input);
+      grid.appendChild(wrap);
+    };
+    field('brand', 'fieldBrand', 'text', 'Sugar Free Gold');
+    field('strength', 'fieldStrength', 'text', '500');
+    field('form', 'fieldForm', 'select', FORM_CHOICES.map(f => [f, f]));
+    field('pack', 'fieldPack', 'select', PACK_CHOICES.map(p => [p, p]));
+    field('packSize', 'fieldPackSize', 'number');
+    field('price', 'fieldPrice', 'number');
+    field('stock', 'fieldStock', 'number');
+    field('batch', 'fieldBatch', 'text');
+    field('expiry', 'fieldExpiry', 'text', '2028-03');
+    field('rx', 'fieldRx', 'select', [['', t('rxUnknown')], ['true', t('rxYes')], ['false', t('rxNo')]]);
+    box.appendChild(grid);
+  }
+
+  // The form values as the API wants them.
+  function itemPayload(v) {
+    const num = x => (x === '' || x === null || x === undefined ? undefined : Number(x));
+    return {
+      brand: String(v.brand || '').trim(), strength: String(v.strength || '').trim(), form: v.form, pack: v.pack,
+      packSize: num(v.packSize), price: num(v.price), stock: num(v.stock),
+      batch: v.batch || undefined, expiry: v.expiry || undefined,
+      rx: v.rx === true || v.rx === 'true' ? true : v.rx === false || v.rx === 'false' ? false : null
+    };
+  }
+
+  // A voice "naya item ..." opens the new-medicine card, filled in and editable.
+  function startNewItem(found) {
+    state.info = null;
+    state.newItem = Object.assign(blankItem(), found, { existing: null });
+    if (state.newItem.form === 'other' && found.form === undefined) state.newItem.form = 'tablet';
+    state.newItemFormFor = null;
+    render();
+    const v = state.newItem;
+    if (!v.brand || !(Number(v.price) > 0)) return say(t('newItemMissing'));
+    const stock = Number(v.stock) > 0 ? `${formatQty(Number(v.stock))} ${v.pack}` : '';
+    return say(t('newItemAsk', { name: [v.brand, v.strength].filter(Boolean).join(' '), price: money(Number(v.price)), stock }).replace(/, \./, '.'));
+  }
+
+  // Save the new medicine. If it already exists, offer to add stock to that one instead.
+  async function confirmNewItem() {
+    const v = state.newItem;
+    if (v.existing) {                       // second "haan" after "Yeh item pehle se hai"
+      const item = v.existing;
+      const qty = Number(v.stock) > 0 ? Number(v.stock) : 1;
+      state.newItem = null;
+      addStockInLine(item, { qty, unit: 'pack', qtyMissing: false, batch: v.batch, expiry: v.expiry, price: Number(v.price) || null }, false);
+      return finishReply();
+    }
+    const body = itemPayload(v);
+    if (!body.brand || !(body.price > 0)) { render(); return say(t('newItemMissing')); }
+    const res = await api('/api/items', { method: 'POST', body });
+    if (res.status === 201) {
+      state.newItem = null;
+      stockDirty = true;
+      render();
+      UI.showToast(t('newItemDone', { name: res.data.name }), 'ok');
+      return say(t('newItemDone', { name: res.data.name }));
+    }
+    if (res.status === 409) {
+      v.existing = res.data.item;
+      render();
+      return say(t('itemExists', { name: res.data.item ? res.data.item.name : body.brand }));
+    }
+    UI.showToast(res.data.error || t('error'), 'error');
+    return say(res.data.error || t('error'));
+  }
+
+  // Draw the new-medicine card (the form is rebuilt only when a new card opens, so typing is not lost).
+  function renderNewItem() {
+    const card = $('newitem-card');
+    if (!card) return;
+    card.hidden = !state.newItem;
+    if (!state.newItem) { state.newItemFormFor = null; return; }
+    if (state.newItemFormFor !== state.newItem) {
+      buildItemForm($('newitem-form'), state.newItem);
+      state.newItemFormFor = state.newItem;
+    }
+    const exists = $('newitem-exists');
+    exists.hidden = !state.newItem.existing;
+    exists.textContent = state.newItem.existing ? t('itemExists', { name: state.newItem.existing.name }) : '';
+    const label = $('btn-newitem-confirm').lastElementChild || $('btn-newitem-confirm');
+    label.textContent = state.newItem.existing ? t('addStockToExisting') : t('addItem');
+  }
+
+  /* ================================================================ *
+   * Stock tab tools: edit, add new medicine, CSV purchase list
+   * ================================================================ */
+
+  // Inline edit form under a stock row: stock, price, batch, expiry, Rx.
+  function openEdit(li, item) {
+    if (li.lastElementChild && li.lastElementChild.className === 'edit-form') { li.removeChild(li.lastElementChild); return; }
+    const v = { stock: item.stock, price: item.price, batch: item.batch || '', expiry: item.expiry || '', rx: item.rx === null ? '' : String(item.rx) };
+    const form = el('div', 'edit-form');
+    const grid = el('div', 'form-grid');
+    const field = (key, labelKey, type, choices) => {
+      const wrap = el('label', 'field');
+      wrap.appendChild(el('span', 'field-label', t(labelKey)));
+      let input;
+      if (choices) {
+        input = el('select');
+        choices.forEach(([value, text]) => { const o = el('option', '', text); o.value = value; input.appendChild(o); });
+      } else {
+        input = el('input');
+        input.type = type;
+        if (type === 'number') { input.min = '0'; input.step = 'any'; input.inputMode = 'decimal'; }
+        if (key === 'expiry') input.placeholder = '2028-03';
+      }
+      input.value = String(v[key]);
+      input.addEventListener('input', () => { v[key] = input.value; });
+      input.addEventListener('change', () => { v[key] = input.value; });
+      wrap.appendChild(input);
+      grid.appendChild(wrap);
+    };
+    field('stock', 'fieldStock', 'number');
+    field('price', 'fieldPrice', 'number');
+    field('batch', 'fieldBatch', 'text');
+    field('expiry', 'fieldExpiry', 'text');
+    field('rx', 'fieldRx', null, [['', t('rxUnknown')], ['true', t('rxYes')], ['false', t('rxNo')]]);
+    form.appendChild(grid);
+    const actions = el('div', 'form-actions');
+    actions.appendChild(button('btn btn-ghost', t('cancel'), () => { li.removeChild(form); }));
+    actions.appendChild(button('btn btn-primary', t('save'), async () => {
+      const body = {
+        stock: Number(v.stock), price: Number(v.price), batch: v.batch, expiry: v.expiry,
+        rx: v.rx === 'true' ? true : v.rx === 'false' ? false : null
+      };
+      const res = await api('/api/stock/' + encodeURIComponent(item.id), { method: 'PATCH', body });
+      if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+      UI.showToast(t('savedItem'), 'ok');
+      state.lines.filter(l => l.item.id === item.id).forEach(l => { l.item = res.data; });
+      render();
+      await loadStock();
+    }));
+    form.appendChild(actions);
+    li.appendChild(form);
+  }
+
+  // "+ Add new medicine" on the Stock tab.
+  let addFormValues = null;
+  function toggleAddForm(show) {
+    const wrap = $('item-form-wrap');
+    wrap.hidden = !show;
+    if (show) { addFormValues = blankItem(); buildItemForm($('item-form'), addFormValues); }
+  }
+  async function saveAddForm() {
+    const body = itemPayload(addFormValues || {});
+    if (!body.brand || !(body.price > 0)) { UI.showToast(t('newItemMissing'), 'warn'); return; }
+    const res = await api('/api/items', { method: 'POST', body });
+    if (res.status === 201) { UI.showToast(t('newItemDone', { name: res.data.name }), 'ok'); toggleAddForm(false); await loadStock(); return; }
+    if (res.status === 409) { UI.showToast(t('itemExists', { name: res.data.item ? res.data.item.name : body.brand }), 'warn'); return; }
+    UI.showToast(res.data.error || t('error'), 'error');
+  }
+
+  // CSV purchase list: read the file, get a preview with matches, let the chemist fix unsure rows.
+  let csvRows = [];
+  async function onCsvFile(file) {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { UI.showToast(t('csvTooBig'), 'error'); return; }
+    const text = await file.text();
+    const res = await api('/api/stock-in/csv', { method: 'POST', text });
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    csvRows = res.data.rows.map(r => Object.assign(r, { chosen: !r.problems && r.matched ? r.matched.id : '' }));
+    renderCsvPreview();
+  }
+
+  function renderCsvPreview() {
+    const wrap = $('csv-preview');
+    const list = $('csv-rows');
+    clear(list);
+    wrap.hidden = !csvRows.length;
+    const sure = csvRows.filter(r => r.matched && !r.problems).length;
+    $('csv-summary').textContent = t('csvSummary', { n: csvRows.length, ok: sure, unsure: csvRows.length - sure });
+    csvRows.forEach(r => {
+      const li = el('li', r.matched && !r.problems ? 'csv-row' : 'csv-row csv-unsure');
+      li.appendChild(el('div', 'item-name', `${r.row}. ${r.name || '—'}`));
+      const meta = [r.qty ? `+${formatQty(r.qty)} ${r.unit === 'tab' ? t('tablet') : t('pack')}` : '',
+        r.batch ? `${t('batch')} ${r.batch}` : '', r.expiry ? `${t('exp')} ${r.expiry}` : '', r.price ? `MRP ${money(r.price)}` : '']
+        .filter(Boolean).join(' · ');
+      li.appendChild(el('div', 'item-meta', meta));
+      if (r.problems) li.appendChild(el('div', 'item-meta out', r.problems.join(', ')));
+      const select = el('select', 'csv-select');
+      select.setAttribute('aria-label', t('csvPickFor', { name: r.name }));
+      const add = (value, text) => { const o = el('option', '', text); o.value = value; select.appendChild(o); };
+      add('', r.matched ? t('skip') : t('csvChoose'));
+      const seen = new Set();
+      [].concat(r.matched ? [r.matched] : [], r.options || []).forEach(o => {
+        if (seen.has(o.id)) return;
+        seen.add(o.id);
+        add(o.id, o.name);
+      });
+      select.value = r.chosen;
+      select.disabled = !!r.problems;
+      select.addEventListener('change', () => { r.chosen = select.value; });
+      li.appendChild(select);
+      list.appendChild(li);
+    });
+  }
+
+  async function addCsvRows() {
+    const lines = csvRows.filter(r => r.chosen && !r.problems).map(r => {
+      const line = { id: r.chosen, qty: r.qty, unit: r.unit };
+      if (r.batch) line.batch = r.batch;
+      if (r.expiry) line.expiry = r.expiry;
+      if (r.price) line.price = r.price;
+      return line;
+    });
+    if (!lines.length) { UI.showToast(t('csvNothing'), 'warn'); return; }
+    const res = await api('/api/stock-in', { method: 'POST', body: { lines, supplier: 'CSV' } });
+    if (res.status !== 201) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    UI.showToast(t('csvDone', { n: lines.length }), 'ok');
+    csvRows = [];
+    renderCsvPreview();
+    $('csv-input').value = '';
+    await loadStock();
+  }
+
   // A snapshot of the bill for tests and debugging.
   function getBill() {
     return {
@@ -749,6 +1148,8 @@
       warnings: state.warnings.map(warningText),
       reply: $('reply').textContent,
       customer: state.customer,
+      stockIn: state.stockIn.map(l => ({ id: l.item.id, name: displayName(l.item), qty: l.qty, unit: l.unit, batch: l.batch, expiry: l.expiry, price: l.price })),
+      newItem: state.newItem ? Object.assign({}, state.newItem, { existing: state.newItem.existing ? state.newItem.existing.id : null }) : null,
       info: state.info,
       outOfStock: state.lines.filter(l => packsNeeded(l) > l.item.stock).map(l => displayName(l.item))
     };
@@ -763,6 +1164,8 @@
   function render() {
     renderBill();
     renderQuestions();
+    renderStockIn();
+    renderNewItem();
     // A new question appeared: bring it into view (below the sticky header and "You said").
     const box = $('questions');
     if (state.questions.length > shownQuestions && typeof box.scrollIntoView === 'function') {
@@ -886,7 +1289,7 @@
       if (q.type === 'qty') {
         [1, 2, 3, 5, 10].forEach(n => {
           opts.appendChild(button('choice q-quick', String(n), () => {
-            const line = state.lines.find(l => l.key === q.lineKey);
+            const line = findLine(q.lineKey);
             if (line) setQty(line, n);
             return finishReply();
           }));
@@ -1062,6 +1465,9 @@
       side.appendChild(el('div', 'item-stock ' + stockClass,
         item.stock <= 0 ? t('outOfStock') : `${formatQty(item.stock)} ${t('inStock')}`));
       li.appendChild(side);
+      const edit = button('btn-edit', t('edit'), () => openEdit(li, item));
+      edit.setAttribute('aria-label', `${t('edit')}: ${displayName(item)}`);
+      li.appendChild(edit);
       list.appendChild(li);
     });
   }
@@ -1072,6 +1478,7 @@
 
   // Fetch and draw today's bills.
   async function loadToday() {
+    loadPurchases();
     const res = await api('/api/bills/today');
     const list = $('today-list');
     clear(list);
@@ -1087,6 +1494,25 @@
       li.appendChild(el('div', 'item-meta', bill.lines.map(l =>
         `${l.name} × ${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''}`).join(', ')));
       li.appendChild(el('div', 'item-side', money(bill.total)));
+      list.appendChild(li);
+    });
+  }
+
+  // "Stock aaya aaj": today's purchases.
+  async function loadPurchases() {
+    const list = $('today-purchases');
+    if (!list) return;
+    const res = await api('/api/purchases/today');
+    clear(list);
+    if (res.status !== 200) return;
+    if (!res.data.purchases.length) { list.appendChild(el('li', 'list-empty', t('purchasesNone'))); return; }
+    res.data.purchases.forEach(p => {
+      const li = el('li');
+      const time = new Date(p.time).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+      li.appendChild(el('div', 'item-name', `#${p.purchaseNo} · ${time}${p.supplier ? ' · ' + p.supplier : ''}`));
+      li.appendChild(el('div', 'item-meta', p.lines.map(l =>
+        `${l.name} +${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''}`).join(', ')));
+      li.appendChild(el('div', 'item-side', `${p.lines.length}`));
       list.appendChild(li);
     });
   }
@@ -1146,6 +1572,20 @@
       stockTimer = setTimeout(loadStock, 250);
     });
     $('btn-reset').addEventListener('click', onResetTap);
+
+    // Stock-in card and new-item card (bill view)
+    $('btn-stockin-confirm').addEventListener('click', () => enqueue(confirmStockIn));
+    $('btn-stockin-cancel').addEventListener('click', () => enqueue(() => { cancelStockIn(); say('', true); }));
+    $('btn-newitem-confirm').addEventListener('click', () => enqueue(confirmNewItem));
+    $('btn-newitem-cancel').addEventListener('click', () => enqueue(() => { state.newItem = null; render(); say('', true); }));
+
+    // Stock tab tools
+    $('btn-add-item').addEventListener('click', () => toggleAddForm($('item-form-wrap').hidden));
+    $('btn-item-cancel').addEventListener('click', () => toggleAddForm(false));
+    $('btn-item-save').addEventListener('click', () => enqueue(saveAddForm));
+    $('csv-input').addEventListener('change', e => enqueue(() => onCsvFile(e.target.files && e.target.files[0])));
+    $('btn-csv-add').addEventListener('click', () => enqueue(addCsvRows));
+    $('btn-csv-cancel').addEventListener('click', () => { csvRows = []; renderCsvPreview(); $('csv-input').value = ''; });
 
     // Load tab data when a tab is opened.
     document.addEventListener('dawa:view', e => {

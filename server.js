@@ -105,7 +105,7 @@ let indexById = new Map(); // id -> position in db.stock
 
 function freshDb() {
   const { source, stock } = loadSource();
-  return { source, stock, bills: [], aliases: {} };
+  return { source, stock, bills: [], aliases: {}, purchases: [] };
 }
 
 function loadDb() {
@@ -117,7 +117,8 @@ function loadDb() {
         source: saved.source || 'db.json',
         stock: saved.stock.map(normaliseItem),
         bills: Array.isArray(saved.bills) ? saved.bills : [],
-        aliases: saved.aliases && typeof saved.aliases === 'object' ? saved.aliases : {}
+        aliases: saved.aliases && typeof saved.aliases === 'object' ? saved.aliases : {},
+        purchases: Array.isArray(saved.purchases) ? saved.purchases : []
       };
     } catch (err) {
       // Keep the broken file for inspection and start again from the source data.
@@ -209,24 +210,27 @@ function similarity(a, b) {
 let buckets = new Map();
 let searchText = [];      // lowercase "name|brand|salt" per item, for /api/stock
 
+// Put one item (at position i in db.stock) into the id map, the search text and the brand buckets.
+function indexItem(item, i) {
+  byId.set(item.id, item);
+  indexById.set(item.id, i);
+  searchText[i] = `${item.name}|${item.brand}|${item.salt}`.toLowerCase();
+  const p = phon(item.brand);
+  if (!p) return;
+  const key = p.slice(0, 2);
+  if (!buckets.has(key)) buckets.set(key, new Map());
+  const group = buckets.get(key);
+  if (!group.has(p)) group.set(p, []);
+  group.get(p).push(i);
+}
+
 function buildIndex() {
   const t0 = Date.now();
   buckets = new Map();
   byId = new Map();
   indexById = new Map();
   searchText = new Array(db.stock.length);
-  db.stock.forEach((item, i) => {
-    byId.set(item.id, item);
-    indexById.set(item.id, i);
-    searchText[i] = `${item.name}|${item.brand}|${item.salt}`.toLowerCase();
-    const p = phon(item.brand);
-    if (!p) return;
-    const key = p.slice(0, 2);
-    if (!buckets.has(key)) buckets.set(key, new Map());
-    const group = buckets.get(key);
-    if (!group.has(p)) group.set(p, []);
-    group.get(p).push(i);
-  });
+  db.stock.forEach(indexItem);
   console.log(`[index] ${db.stock.length} items, ${buckets.size} buckets, built in ${Date.now() - t0} ms`);
   buildSaltIndex();
 }
@@ -303,28 +307,33 @@ let byIngredient = new Map();// ingredient name -> [stock indexes]
 let saltNames = [];          // every distinct ingredient name (sorted)
 let saltPhon = [];           // phon() of each name, for fuzzy lookups
 
+// Add one item to the salt maps. Returns true if it brought a new ingredient name.
+function saltIndexItem(item, i, cache) {
+  let info = cache && cache.get(item.salt);
+  if (!info) {
+    const parts = parseSalt(item.salt);
+    info = { parts, key: parts.map(p => p.name + ':' + p.amount).sort().join('+') };
+    if (cache) cache.set(item.salt, info);
+  }
+  saltOf[i] = info;
+  if (!info.key) return false;
+  if (!bySaltKey.has(info.key)) bySaltKey.set(info.key, []);
+  bySaltKey.get(info.key).push(i);
+  let added = false;
+  for (const name of new Set(info.parts.map(p => p.name))) {
+    if (!byIngredient.has(name)) { byIngredient.set(name, []); added = true; }
+    byIngredient.get(name).push(i);
+  }
+  return added;
+}
+
 function buildSaltIndex() {
   const t0 = Date.now();
   const cache = new Map();   // ~11k distinct salt strings for ~2 lakh items: parse each once
   saltOf = new Array(db.stock.length);
   bySaltKey = new Map();
   byIngredient = new Map();
-  db.stock.forEach((item, i) => {
-    let info = cache.get(item.salt);
-    if (!info) {
-      const parts = parseSalt(item.salt);
-      info = { parts, key: parts.map(p => p.name + ':' + p.amount).sort().join('+') };
-      cache.set(item.salt, info);
-    }
-    saltOf[i] = info;
-    if (!info.key) return;
-    if (!bySaltKey.has(info.key)) bySaltKey.set(info.key, []);
-    bySaltKey.get(info.key).push(i);
-    for (const name of new Set(info.parts.map(p => p.name))) {
-      if (!byIngredient.has(name)) byIngredient.set(name, []);
-      byIngredient.get(name).push(i);
-    }
-  });
+  db.stock.forEach((item, i) => saltIndexItem(item, i, cache));
   saltNames = [...byIngredient.keys()].sort();
   saltPhon = saltNames.map(phon);
   console.log(`[salt] ${bySaltKey.size} salt combinations, ${saltNames.length} ingredients, built in ${Date.now() - t0} ms`);
@@ -458,6 +467,24 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
+// Read a text body (used for CSV uploads), refusing anything over `limit` bytes.
+function readText(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0, tooBig = false;
+    const chunks = [];
+    req.on('data', chunk => {
+      if (tooBig) return;
+      size += chunk.length;
+      if (size > limit) { tooBig = true; chunks.length = 0; return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => tooBig
+      ? reject(new HttpError(413, `request body over ${Math.round(limit / 1024 / 1024)} MB`))
+      : resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
 // Read a JSON body, refusing anything over 100 KB.
 function readJson(req) {
   return new Promise((resolve, reject) => {
@@ -487,6 +514,101 @@ function localDateKey(d) {
 }
 
 /* ------------------------------------------------------------------ *
+ * 4b. Stock-in, new items and edits: validation helpers
+ * ------------------------------------------------------------------ */
+
+const EXPIRY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;      // "2028-03"
+const FORMS = ['tablet', 'capsule', 'syrup', 'injection', 'cream', 'gel', 'drops', 'inhaler', 'spray',
+  'powder', 'solution', 'lotion', 'other'];
+
+// A short text field: trimmed, single spaces, at most `max` characters.
+function cleanText(v, max) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max); }
+
+// "sugar free gold" -> "Sugar Free Gold" (words already capitalised are kept).
+function titleWords(s) { return s.replace(/\b([a-z])/g, c => c.toUpperCase()); }
+
+// Validate the optional batch / expiry / price of a line or item. `where` prefixes error messages.
+function checkExtras(src, where) {
+  const out = {};
+  if (src.batch !== undefined && src.batch !== null && src.batch !== '') {
+    out.batch = cleanText(src.batch, 30).toUpperCase();
+  }
+  if (src.expiry !== undefined && src.expiry !== null && src.expiry !== '') {
+    if (!EXPIRY_RE.test(String(src.expiry))) throw new HttpError(400, `${where}expiry must look like 2028-03`);
+    out.expiry = String(src.expiry);
+  }
+  if (src.price !== undefined && src.price !== null && src.price !== '') {
+    const price = Number(src.price);
+    if (!(price > 0) || !Number.isFinite(price)) throw new HttpError(400, `${where}price must be greater than 0`);
+    out.price = round2(price);
+  }
+  return out;
+}
+
+// The next id for a shop-created item: "S00001", "S00002", ...
+function nextItemId() {
+  let max = 0;
+  for (const item of db.stock) {
+    const m = /^S(\d+)$/.exec(item.id);
+    if (m) max = Math.max(max, +m[1]);
+  }
+  return 'S' + String(max + 1).padStart(5, '0');
+}
+
+// Add a new item to the stock and to every index right away (so it can be matched and billed).
+function addItemToIndexes(item) {
+  const i = db.stock.length;
+  db.stock.push(item);
+  searchText.push('');
+  indexItem(item, i);
+  if (saltIndexItem(item, i, null)) {           // a brand-new ingredient name
+    saltNames = [...byIngredient.keys()].sort();
+    saltPhon = saltNames.map(phon);
+  }
+}
+
+// Split one CSV line, with "quoted, values" and "" for a quote.
+function splitCsvLine(line) {
+  const out = [];
+  let cur = '', quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cur += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out.map(v => v.trim());
+}
+
+// Words in a purchase-list name that are not part of the brand ("Telma 40 Tablet" -> brand "telma").
+const CSV_NOISE = new Set(['tablet', 'tablets', 'tab', 'tabs', 'capsule', 'capsules', 'cap', 'caps', 'syrup',
+  'injection', 'inj', 'strip', 'strips', 'mg', 'ml', 'gm', 'g', 'mcg', 'cream', 'gel', 'drops', 'drop',
+  'suspension', 'susp', 'bottle', 'tube', 'pack', 'of']);
+
+// Match a purchase-list name like "Telma 40 Tablet" the same way /api/match does.
+// Returns { matched: { id, name, score } | null, options: [{ id, name, score }] }.
+function matchCsvName(name) {
+  const words = String(name).toLowerCase().replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2')
+    .replace(/[^a-z0-9.\s-]/g, ' ').split(/[\s-]+/).filter(Boolean);
+  const strength = (words.find(w => /^\d+(\.\d+)?$/.test(w)) || '');
+  const brandWords = words.filter(w => !/^\d/.test(w) && !CSV_NOISE.has(w));
+  const results = match(brandWords.join(' '), strength);
+  const options = results.slice(0, 3).map(r => ({ id: r.item.id, name: r.item.name, score: r.score }));
+  if (!results.length || results[0].score < 0.62) return { matched: null, options };
+  const best = results[0];
+  const close = results.filter(r => best.score - r.score <= 0.06 + 1e-9);
+  const sameStrength = strength ? results.filter(r => r.score >= 0.62 && r.item.strength === strength) : [];
+  const sure = close.length === 1 || (sameStrength.length === 1 && close.includes(sameStrength[0]));
+  const pick = sameStrength.length === 1 && close.includes(sameStrength[0]) ? sameStrength[0] : best;
+  return { matched: sure ? { id: pick.item.id, name: pick.item.name, score: pick.score } : null, options };
+}
+
+/* ------------------------------------------------------------------ *
  * 5. API routes
  * ------------------------------------------------------------------ */
 
@@ -505,11 +627,160 @@ async function handleApi(req, res, url) {
     let limit = parseInt(url.searchParams.get('limit'), 10);
     if (!(limit > 0)) limit = 50;
     limit = Math.min(limit, 200);
-    const items = [];
-    for (let i = 0; i < db.stock.length && items.length < limit; i++) {
-      if (!q || searchText[i].includes(q)) items.push(db.stock[i]);
+    // Names/brands that START with the search come first ("dolo" -> Dolo 650 before Aldoloc),
+    // then the rest that merely contain it.
+    const first = [], rest = [];
+    for (let i = 0; i < db.stock.length && first.length < limit; i++) {
+      if (!q) { first.push(db.stock[i]); continue; }
+      if (!searchText[i].includes(q)) continue;
+      const item = db.stock[i];
+      if (item.name.toLowerCase().startsWith(q) || item.brand.toLowerCase().startsWith(q)) first.push(item);
+      else if (rest.length < limit) rest.push(item);
     }
+    const items = first.concat(rest).slice(0, limit);
     return sendJson(res, 200, { items, count: items.length });
+  }
+
+  // POST /api/stock-in — add bought stock. All lines are checked first; nothing is saved if one is wrong.
+  if (method === 'POST' && p === '/api/stock-in') {
+    const body = await readJson(req);
+    const lines = body && body.lines;
+    if (!Array.isArray(lines) || !lines.length) throw new HttpError(400, 'lines must be a non-empty array');
+    if (lines.length > 200) throw new HttpError(400, 'at most 200 lines');
+    const prepared = lines.map((line, n) => {
+      const where = `line ${n + 1}: `;
+      const item = line && byId.get(String(line.id));
+      if (!item) throw new HttpError(400, `${where}unknown medicine id "${line && line.id}"`);
+      const qty = Number(line.qty);
+      if (!(qty > 0) || !Number.isFinite(qty)) throw new HttpError(400, `${where}qty must be greater than 0`);
+      const unit = line.unit === undefined ? 'pack' : line.unit;
+      if (unit !== 'pack' && unit !== 'tab') throw new HttpError(400, `${where}unit must be "pack" or "tab"`);
+      return { item, qty, unit, packs: unit === 'tab' ? qty / item.packSize : qty, extras: checkExtras(line, where) };
+    });
+    // Everything is valid: apply it.
+    const purchaseLines = prepared.map(({ item, qty, unit, packs, extras }) => {
+      item.stock = Math.round((item.stock + packs) * 10000) / 10000;
+      Object.assign(item, extras);
+      return { id: item.id, name: item.name, qty, unit, batch: extras.batch || '', expiry: extras.expiry || '', price: extras.price || item.price };
+    });
+    const lastNo = db.purchases.reduce((max, x) => Math.max(max, x.purchaseNo || 0), 500);
+    const purchase = {
+      purchaseNo: lastNo + 1,
+      time: new Date().toISOString(),
+      supplier: cleanText(body.supplier, 60),
+      lines: purchaseLines
+    };
+    db.purchases.push(purchase);
+    await saveNow();
+    // Also tell the app the new stock of each item ("Telma 40 ab 32 patte").
+    return sendJson(res, 201, { ...purchase, stockNow: Object.fromEntries(prepared.map(x => [x.item.id, x.item.stock])) });
+  }
+
+  // POST /api/stock-in/csv — CSV text "name,qty,unit,batch,expiry,price" -> preview with matches (nothing saved)
+  if (method === 'POST' && p === '/api/stock-in/csv') {
+    const text = await readText(req, 2 * 1024 * 1024);
+    const rows = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(r => r.trim());
+    if (!rows.length) throw new HttpError(400, 'the CSV is empty');
+    const header = splitCsvLine(rows[0]).map(h => h.toLowerCase());
+    const col = name => header.indexOf(name);
+    if (col('name') < 0 || col('qty') < 0) throw new HttpError(400, 'the first line must be a header with at least: name,qty');
+    if (rows.length > 5001) throw new HttpError(400, 'at most 5000 rows');
+    const preview = rows.slice(1).map((line, n) => {
+      const cells = splitCsvLine(line);
+      const get = name => (col(name) >= 0 ? cells[col(name)] || '' : '');
+      const name = get('name');
+      const qty = Number(get('qty'));
+      const unitRaw = get('unit').toLowerCase();
+      const unit = /^(tab|tabs|tablet|tablets|goli|cap|capsule|capsules)$/.test(unitRaw) ? 'tab' : 'pack';
+      const row = { row: n + 2, name, qty: qty > 0 ? qty : null, unit,
+        batch: get('batch').toUpperCase(), expiry: get('expiry'), price: Number(get('price')) > 0 ? Number(get('price')) : null };
+      const problems = [];
+      if (!name) problems.push('name is empty');
+      if (!(qty > 0)) problems.push('qty must be greater than 0');
+      if (row.expiry && !EXPIRY_RE.test(row.expiry)) problems.push('expiry must look like 2028-03');
+      Object.assign(row, name ? matchCsvName(name) : { matched: null, options: [] });
+      if (problems.length) row.problems = problems;
+      return row;
+    });
+    return sendJson(res, 200, { rows: preview });
+  }
+
+  // POST /api/items — a medicine that is not in the list yet
+  if (method === 'POST' && p === '/api/items') {
+    const body = await readJson(req);
+    const brand = cleanText(body.brand, 60);
+    if (!brand) throw new HttpError(400, 'brand is required');
+    const strength = cleanText(body.strength, 20);
+    const form = FORMS.includes(String(body.form || '').toLowerCase()) ? String(body.form).toLowerCase() : 'other';
+    const extras = checkExtras(body, '');
+    if (!extras.price) throw new HttpError(400, 'price is required');
+    const packSize = body.packSize === undefined || body.packSize === '' ? 1 : Number(body.packSize);
+    if (!(packSize > 0) || packSize > 10000) throw new HttpError(400, 'packSize must be between 1 and 10000');
+    const stock = body.stock === undefined || body.stock === '' ? 0 : Number(body.stock);
+    if (!(stock >= 0) || !Number.isFinite(stock)) throw new HttpError(400, 'stock must be 0 or more');
+    if (body.rx !== undefined && body.rx !== null && body.rx !== true && body.rx !== false) {
+      throw new HttpError(400, 'rx must be true, false or null');
+    }
+    // Same brand + strength + form already there? Tell the app which one.
+    const same = db.stock.find(x => x.brand.toLowerCase() === brand.toLowerCase() &&
+      String(x.strength || '').toLowerCase() === strength.toLowerCase() && (x.form || 'other') === form);
+    if (same) return sendJson(res, 409, { error: `${same.name} is already in the list`, id: same.id, item: same });
+
+    const nice = /[A-Z]/.test(brand) ? brand : titleWords(brand);
+    const item = normaliseItem({
+      id: nextItemId(),
+      name: [nice, strength, form !== 'other' ? form.charAt(0).toUpperCase() + form.slice(1) : ''].filter(Boolean).join(' '),
+      brand: nice, strength, form,
+      salt: cleanText(body.salt, 200),
+      pack: cleanText(body.pack, 20).toLowerCase() || 'pack',
+      packSize, price: extras.price, stock,
+      batch: extras.batch || '', expiry: extras.expiry || '',
+      rx: body.rx === true || body.rx === false ? body.rx : null,
+      maker: cleanText(body.maker, 60)
+    });
+    addItemToIndexes(item);
+    await saveNow();
+    console.log(`[items] added ${item.id} ${item.name}`);
+    return sendJson(res, 201, item);
+  }
+
+  // PATCH /api/stock/:id { stock?, price?, batch?, expiry?, rx? } — correct one item
+  if (method === 'PATCH' && p.startsWith('/api/stock/')) {
+    const id = decodeURIComponent(p.slice('/api/stock/'.length));
+    const item = byId.get(id);
+    if (!item) throw new HttpError(404, `medicine ${id} not found`);
+    const body = await readJson(req);
+    const changes = {};
+    if (body.stock !== undefined) {
+      const stock = Number(body.stock);
+      if (!(stock >= 0) || !Number.isFinite(stock)) throw new HttpError(400, 'stock must be 0 or more');
+      changes.stock = stock;
+    }
+    if (body.price !== undefined) {
+      const price = Number(body.price);
+      if (!(price > 0) || !Number.isFinite(price)) throw new HttpError(400, 'price must be greater than 0');
+      changes.price = round2(price);
+    }
+    if (body.batch !== undefined) changes.batch = cleanText(body.batch, 30).toUpperCase();
+    if (body.expiry !== undefined) {
+      if (body.expiry !== '' && !EXPIRY_RE.test(String(body.expiry))) throw new HttpError(400, 'expiry must look like 2028-03 (or empty)');
+      changes.expiry = String(body.expiry);
+    }
+    if (body.rx !== undefined) {
+      if (body.rx !== true && body.rx !== false && body.rx !== null) throw new HttpError(400, 'rx must be true, false or null');
+      changes.rx = body.rx;
+    }
+    if (!Object.keys(changes).length) throw new HttpError(400, 'nothing to change');
+    Object.assign(item, changes);
+    await saveNow();
+    return sendJson(res, 200, item);
+  }
+
+  // GET /api/purchases/today — stock bought today, newest first
+  if (method === 'GET' && p === '/api/purchases/today') {
+    const today = localDateKey(new Date());
+    const purchases = db.purchases.filter(x => localDateKey(new Date(x.time)) === today).reverse();
+    return sendJson(res, 200, { purchases, count: purchases.length });
   }
 
   // GET /api/stock/:id

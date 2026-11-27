@@ -51,6 +51,44 @@
       <!-- Choice questions, e.g. "Azithral 250 or 500?" — filled by app.js -->
       <div id="questions" class="questions" aria-live="polite"></div>
 
+      <!-- Stock-in (purchase entry): separate from the bill. Filled by app.js. -->
+      <div id="stockin-card" class="card stockin-card" hidden>
+        <div class="bill-head">
+          <h2>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM12 8v8M8 12h8"/></svg>
+            <span data-i18n="stockInTitle">Stock in</span>
+          </h2>
+        </div>
+        <ul id="stockin-lines" class="bill-lines"></ul>
+        <div class="bill-actions">
+          <button type="button" id="btn-stockin-cancel" class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            <span data-i18n="cancel">Cancel</span>
+          </button>
+          <button type="button" id="btn-stockin-confirm" class="btn btn-primary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            <span data-i18n="confirmStock">Confirm stock</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- New medicine (said as "naya item ..."). The form is built by app.js. -->
+      <div id="newitem-card" class="card newitem-card" hidden>
+        <div class="bill-head"><h2 data-i18n="newItemTitle">New medicine</h2></div>
+        <div id="newitem-form"></div>
+        <p id="newitem-exists" class="notice notice-warn" hidden></p>
+        <div class="bill-actions">
+          <button type="button" id="btn-newitem-cancel" class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            <span data-i18n="cancel">Cancel</span>
+          </button>
+          <button type="button" id="btn-newitem-confirm" class="btn btn-primary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span data-i18n="addItem">Add medicine</span>
+          </button>
+        </div>
+      </div>
+
       <div class="card bill-card">
         <div class="bill-head">
           <h2 data-i18n="billTitle">Bill</h2>
@@ -126,6 +164,39 @@
         <label for="stock-search" class="visually-hidden" data-i18n="stockSearchLabel">Search medicines</label>
         <input id="stock-search" type="search" placeholder="Search name or salt" data-i18n-placeholder="stockSearch">
       </div>
+      <div class="stock-tools">
+        <button type="button" id="btn-add-item" class="btn btn-outline">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-i18n="addNewMedicine">Add new medicine</span>
+        </button>
+        <label class="btn btn-outline file-btn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v4.5h14V15"/></svg>
+          <span data-i18n="uploadCsv">Upload purchase list (CSV)</span>
+          <input id="csv-input" type="file" accept=".csv,text/csv" class="visually-hidden">
+        </label>
+      </div>
+
+      <!-- "+ Add new medicine" form -->
+      <div id="item-form-wrap" class="card" hidden>
+        <h3 class="card-title" data-i18n="newItemTitle">New medicine</h3>
+        <div id="item-form"></div>
+        <div class="bill-actions">
+          <button type="button" id="btn-item-cancel" class="btn btn-ghost"><span data-i18n="cancel">Cancel</span></button>
+          <button type="button" id="btn-item-save" class="btn btn-primary"><span data-i18n="addItem">Add medicine</span></button>
+        </div>
+      </div>
+
+      <!-- CSV purchase list preview -->
+      <div id="csv-preview" class="card" hidden>
+        <h3 class="card-title" data-i18n="csvTitle">Purchase list</h3>
+        <p id="csv-summary" class="item-meta"></p>
+        <ul id="csv-rows" class="list"></ul>
+        <div class="bill-actions">
+          <button type="button" id="btn-csv-cancel" class="btn btn-ghost"><span data-i18n="cancel">Cancel</span></button>
+          <button type="button" id="btn-csv-add" class="btn btn-primary"><span data-i18n="csvAddAll">Add all</span></button>
+        </div>
+      </div>
+
       <ul id="stock-list" class="list"></ul>
     </section>
 
@@ -143,6 +214,8 @@
         </div>
       </div>
       <ul id="today-list" class="list"></ul>
+      <h3 class="card-title" data-i18n="purchasesToday">Stock in today</h3>
+      <ul id="today-purchases" class="list"></ul>
       <button type="button" id="btn-reset" class="btn btn-danger-outline">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg>
         <span data-i18n="reset">Reset demo data</span>

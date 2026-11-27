@@ -412,3 +412,40 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .info-close { width: 44px; height: 44px; border: 0; background: transparent; font-size: 24px; color: var(--muted); cursor: pointer; }
 .info-list { list-style: none; margin: 0; padding: 0 6px 0 0; columns: 2 220px; column-gap: 16px; }
 .info-list li { padding: 3px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; break-inside: avoid; }
+
+/* ---------------- Step 4.7: stock in, new medicine, stock tools ---------------- */
+
+/* Green "Stock aaya" card, clearly not the bill */
+.stockin-card { border-color: var(--green); background: var(--green-soft); }
+.stockin-card .bill-head h2 { display: flex; align-items: center; gap: 8px; color: var(--green-dark); }
+.stockin-card .bill-lines li { border-bottom-color: #C5DFD0; }
+.stockin-qty { color: var(--green-dark); }
+
+.newitem-card { border-color: var(--green); }
+.newitem-card .notice { margin-top: 10px; }
+
+/* Forms: two columns on wider screens, one on narrow phones */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field-label { font-size: 14px; font-weight: 600; color: var(--muted); }
+.field input, .field select, .csv-select {
+  min-height: 44px; padding: 0 12px; border: 1px solid #B9C7BF; border-radius: 10px; background: var(--bg);
+}
+.form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
+
+/* Stock tab tools */
+.stock-tools { display: flex; flex-wrap: wrap; gap: 10px; }
+.stock-tools .btn { flex: 1 1 200px; }
+.file-btn { position: relative; }
+.file-btn:focus-within { outline: 3px solid var(--green); outline-offset: 2px; }
+.card-title { font-size: 18px; font-weight: 700; margin: 4px 0 8px; }
+.list .btn-edit {
+  grid-column: 1 / -1; justify-self: start; min-height: 44px; padding: 0 14px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-weight: 600; cursor: pointer;
+}
+.list .edit-form { grid-column: 1 / -1; padding: 10px; background: var(--surface); border-radius: 12px; }
+
+/* CSV preview: unsure rows stand out */
+.csv-row { grid-template-columns: 1fr !important; }
+.csv-row .csv-select { width: 100%; margin-top: 6px; }
+.csv-unsure { background: linear-gradient(to right, var(--warn-bg), transparent 80%); }

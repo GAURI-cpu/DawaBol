@@ -194,6 +194,48 @@ test('detectQuery("Dolo 650 do patta") -> null (an order, not a query)', () => {
   eq(P.detectQuery('haan'), null);
 });
 
+/* ---------- stock-in and new items ---------- */
+test('detectStockIn("Stock aaya: Telma 40 bees patte, batch T234, expiry March 2028")', () => {
+  const r = P.detectStockIn('Stock aaya: Telma 40 bees patte, batch T234, expiry March 2028');
+  eq(r.lines.length, 1, 'lines');
+  seg(r.lines[0], { spokenName: 'telma', strength: '40', qty: 20, unit: 'pack', batch: 'T234', expiry: '2028-03' });
+});
+test('detectStockIn("maal aaya Dolo 650 pachaas patte, Pan-D bees patte") -> 2 lines', () => {
+  const r = P.detectStockIn('maal aaya Dolo 650 pachaas patte, Pan-D bees patte');
+  eq(r.lines.length, 2, 'lines');
+  seg(r.lines[0], { spokenName: 'dolo', strength: '650', qty: 50 });
+  seg(r.lines[1], { spokenName: 'pan d', qty: 20 });
+});
+test('detectStockIn: expiry forms, MRP, details after each item, no commas', () => {
+  const r = P.detectStockIn('stock aa gaya Telma 40 bees patte batch T234 expiry 3/28 MRP 185 Dolo 650 pachaas patte expire march 28');
+  eq(r.lines.length, 2, 'lines');
+  seg(r.lines[0], { spokenName: 'telma', qty: 20, batch: 'T234', expiry: '2028-03', price: 185 });
+  seg(r.lines[1], { spokenName: 'dolo', qty: 50, expiry: '2028-03' });
+  seg(P.detectStockIn('purchase: Azithral 500 das patte, expiry 03 2028, rate 119').lines[0], { qty: 10, expiry: '2028-03', price: 119 });
+});
+test('detectStockIn: Hindi "स्टॉक आया टेल्मा 40 बीस पत्ते, बैच T234, एक्सपायरी मार्च 2028"', () => {
+  const r = P.detectStockIn('स्टॉक आया टेल्मा 40 बीस पत्ते, बैच T234, एक्सपायरी मार्च 2028');
+  eq(r.lines.length, 1, 'lines');
+  seg(r.lines[0], { spokenName: 'telma', strength: '40', qty: 20, batch: 'T234', expiry: '2028-03' });
+});
+test('a normal order "Telma 40 ek patta" -> detectStockIn null, detectNewItem null', () => {
+  eq(P.detectStockIn('Telma 40 ek patta'), null);
+  eq(P.detectNewItem('Telma 40 ek patta'), null);
+});
+test('detectNewItem("Naya item: Sugar Free Gold, 100 pellets, MRP 185, das dabbe")', () => {
+  const r = P.detectNewItem('Naya item: Sugar Free Gold, 100 pellets, MRP 185, das dabbe');
+  eq(r.brand, 'Sugar Free Gold', 'brand'); eq(r.price, 185, 'price'); eq(r.stock, 10, 'stock');
+  eq(r.packSize, 100, 'packSize'); eq(r.pack, 'box', 'pack');
+});
+test('detectNewItem("new medicine Xyz 500 tablet, 10 tablet ka patta, MRP 85, 20 patte")', () => {
+  const r = P.detectNewItem('new medicine Xyz 500 tablet, 10 tablet ka patta, MRP 85, 20 patte');
+  eq([r.brand, r.strength, r.form, r.packSize, r.pack, r.price, r.stock], ['Xyz', '500', 'tablet', 10, 'strip', 85, 20]);
+});
+test('stock-in / new item are not shop questions', () => {
+  eq(P.detectQuery('Stock aaya: Telma 40 bees patte'), null);
+  eq(P.detectQuery('naya item Xyz 500'), null);
+});
+
 /* ---------- detectCommand ---------- */
 test('"haan" -> confirm', () => eq(P.detectCommand('haan'), 'confirm'));
 test('"Theek hai" -> confirm', () => eq(P.detectCommand('Theek hai'), 'confirm'));
