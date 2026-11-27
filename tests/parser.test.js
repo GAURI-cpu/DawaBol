@@ -236,6 +236,69 @@ test('stock-in / new item are not shop questions', () => {
   eq(P.detectQuery('naya item Xyz 500'), null);
 });
 
+/* ---------- discount, payment, doctor ---------- */
+test('detectDiscount: percent phrases', () => {
+  eq(P.detectDiscount('10 percent discount'), { type: 'percent', value: 10, rest: '' });
+  eq(P.detectDiscount('das percent chhoot'), { type: 'percent', value: 10, rest: '' });
+  eq(P.detectDiscount('Dolo 650 do patta 10% discount'), { type: 'percent', value: 10, rest: 'Dolo 650 do patta' });
+  eq(P.detectDiscount('दस प्रतिशत छूट').value, 10, 'Hindi');
+});
+test('detectDiscount: flat phrases', () => {
+  eq(P.detectDiscount('discount 20 rupaye'), { type: 'flat', value: 20, rest: '' });
+  eq(P.detectDiscount('20 rupaye kam'), { type: 'flat', value: 20, rest: '' });
+  eq(P.detectDiscount('Dolo 650 do patta'), null);
+});
+test('detectPayment: UPI / cash / card / udhaar', () => {
+  eq(P.detectPayment('UPI se'), { mode: 'upi', rest: '' });
+  eq(P.detectPayment('cash'), { mode: 'cash', rest: '' });
+  eq(P.detectPayment('card se'), { mode: 'card', rest: '' });
+  eq(P.detectPayment('udhaar'), { mode: 'udhaar', rest: '' });
+  eq(P.detectPayment('khate mein likh do'), { mode: 'udhaar', rest: '' });
+  eq(P.detectPayment('Dolo 650 do patta, udhaar'), { mode: 'udhaar', rest: 'Dolo 650 do patta' });
+  eq(P.detectPayment('Dolo 650 do patta'), null);
+});
+test('detectDoctor: "Doctor Mehta", "Dr Mehta ki parchi", "Mehta doctor ne likha"', () => {
+  eq(P.detectDoctor('Doctor Mehta'), { name: 'Dr. Mehta', rest: '' });
+  eq(P.detectDoctor('Dr Mehta ki parchi'), { name: 'Dr. Mehta', rest: '' });
+  eq(P.detectDoctor('Mehta doctor ne likha'), { name: 'Dr. Mehta', rest: '' });
+  eq(P.detectDoctor('Dr. Mehta, Dolo 650 do patta'), { name: 'Dr. Mehta', rest: 'Dolo 650 do patta' });
+  eq(P.detectDoctor('Dolo 650 do patta'), null);
+});
+
+/* ---------- dosage ---------- */
+const dose = (m, a, n, food, days, note) => ({ morning: m, afternoon: a, night: n, food, days, note: note || '' });
+test('readDosage("Dolo 650 do patta, din mein teen baar khane ke baad paanch din")', () =>
+  eq(P.readDosage('Dolo 650 do patta, din mein teen baar khane ke baad paanch din'), dose(1, 1, 1, 'after', 5)));
+test('readDosage("Pan-D subah khali pet, das din")', () =>
+  eq(P.readDosage('Pan-D subah khali pet, das din'), dose(1, 0, 0, 'empty', 10)));
+test('readDosage("Telma 40 roz raat ko ek")', () =>
+  eq(P.readDosage('Telma 40 roz raat ko ek'), dose(0, 0, 1, null, null)));
+test('readDosage("Azithral 500 1-0-0 teen din")', () =>
+  eq(P.readDosage('Azithral 500 1-0-0 teen din'), dose(1, 0, 0, null, 3)));
+test('readDosage: weeks, Hindi, once a day is not guessed', () => {
+  eq(P.readDosage('Augmentin 625 subah shaam ek hafta'), dose(1, 0, 1, null, 7));
+  eq(P.readDosage('Shelcal 500 do hafte khane ke baad'), dose(0, 0, 0, 'after', 14));
+  eq(P.readDosage('डोलो 650 दो पत्ता दिन में तीन बार खाने के बाद पाँच दिन'), dose(1, 1, 1, 'after', 5));
+  eq(P.readDosage('Crocin din mein ek baar'), dose(0, 0, 0, null, null, 'Din mein 1 baar'));
+  eq(P.readDosage('Dolo 650 do patta'), null);
+});
+test('an order with a dosage does not create extra lines', () => {
+  const s = P.parse('Dolo 650 do patta din mein teen baar khane ke baad paanch din, Telma 40 ek patta roz raat ko');
+  eq(s.length, 2, 'lines');
+  seg(s[0], { spokenName: 'dolo', strength: '650', qty: 2, dosage: dose(1, 1, 1, 'after', 5) });
+  seg(s[1], { spokenName: 'telma', strength: '40', qty: 1, dosage: dose(0, 0, 1, null, null) });
+  const p = P.parse('Pan-D subah khali pet, das din');
+  eq(p.length, 1, 'Pan-D lines');
+  seg(p[0], { spokenName: 'pan d', dosage: dose(1, 0, 0, 'empty', 10) });
+  eq(P.parse('Azithral 500 1-0-0 teen din').length, 1, 'Azithral lines');
+});
+test('"Dolo ka dose: ..." names the line; udhaar question; print command', () => {
+  eq(P.detectDoseFor('Dolo ka dose: din mein do baar khane ke baad'), { name: 'dolo', dosage: dose(1, 0, 1, 'after', null) });
+  eq(P.detectQuery('Sharma ji ka kitna udhaar hai'), { type: 'udhaar', name: 'Sharma ji' });
+  eq(P.detectQuery('Sharma ji ka kitna baaki hai'), { type: 'udhaar', name: 'Sharma ji' });
+  eq(P.detectCommand('print karo'), 'print');
+});
+
 /* ---------- detectCommand ---------- */
 test('"haan" -> confirm', () => eq(P.detectCommand('haan'), 'confirm'));
 test('"Theek hai" -> confirm', () => eq(P.detectCommand('Theek hai'), 'confirm'));

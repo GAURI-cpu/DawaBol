@@ -16,7 +16,8 @@ const zlib = require('zlib');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
-const DATA_DIR = path.join(ROOT, 'data');
+// DAWABOL_DATA_DIR lets tests run the server on a throw-away copy of the data.
+const DATA_DIR = process.env.DAWABOL_DATA_DIR ? path.resolve(process.env.DAWABOL_DATA_DIR) : path.join(ROOT, 'data');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DB_PATH = path.join(DATA_DIR, 'db.json');
 const DB_TMP = DB_PATH + '.tmp';
@@ -28,6 +29,8 @@ const DEFAULT_STOCK = 50;             // starting stock when building from the c
  * ------------------------------------------------------------------ */
 
 // Turn any stock-like record into the full stock shape. Demo items lack name/variant/form/maker.
+const GST_RATES = [0, 5, 12, 18, 28];
+
 function normaliseItem(m) {
   const brand = String(m.brand || '').trim();
   const strength = m.strength == null ? '' : String(m.strength).trim();
@@ -46,7 +49,9 @@ function normaliseItem(m) {
     batch: m.batch || '',
     expiry: m.expiry || '',
     rx: m.rx === true || m.rx === false ? m.rx : null,   // null = unknown
-    maker: m.maker || ''
+    maker: m.maker || '',
+    // GST % for this item (0, 5, 12, 18 or 28). null = use the shop's default rate.
+    gstRate: GST_RATES.includes(Number(m.gstRate)) && m.gstRate !== null && m.gstRate !== '' ? Number(m.gstRate) : null
   };
 }
 
@@ -103,9 +108,12 @@ let db = null;            // { source, stock, bills, aliases }
 let byId = new Map();     // id -> item
 let indexById = new Map(); // id -> position in db.stock
 
+// Shop details printed on the bill. Kept when demo data is reset.
+const DEFAULT_SETTINGS = { shopName: '', address: '', phone: '', drugLicenceNo: '', gstin: '', upiId: '', defaultGstRate: 5, paper: 'A5' };
+
 function freshDb() {
   const { source, stock } = loadSource();
-  return { source, stock, bills: [], aliases: {}, purchases: [] };
+  return { source, stock, bills: [], aliases: {}, purchases: [], settings: { ...DEFAULT_SETTINGS } };
 }
 
 function loadDb() {
@@ -118,7 +126,8 @@ function loadDb() {
         stock: saved.stock.map(normaliseItem),
         bills: Array.isArray(saved.bills) ? saved.bills : [],
         aliases: saved.aliases && typeof saved.aliases === 'object' ? saved.aliases : {},
-        purchases: Array.isArray(saved.purchases) ? saved.purchases : []
+        purchases: Array.isArray(saved.purchases) ? saved.purchases : [],
+        settings: { ...DEFAULT_SETTINGS, ...(saved.settings && typeof saved.settings === 'object' ? saved.settings : {}) }
       };
     } catch (err) {
       // Keep the broken file for inspection and start again from the source data.
@@ -364,6 +373,88 @@ function customerKey(name) {
   const n = String(name || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\bji\b/g, ' ')
     .replace(/\s+/g, ' ').trim().replace(/^(.{3,})ji$/, '$1');
   return phon(n);
+}
+
+/* ------------------------------------------------------------------ *
+ * 3d. Bill maths: discount, GST (MRP includes GST), round off
+ * ------------------------------------------------------------------ */
+
+const PAYMENT_MODES = ['cash', 'upi', 'card', 'udhaar'];
+
+// Work out every money figure of a bill on the server (the browser's numbers are never trusted).
+// All maths is done in paise (whole numbers) so the parts always add up exactly.
+//   lines: [{ amount, gstRate }]   discount: { type: "percent"|"flat", value } or null
+// Returns { lines: [{ discount, net, taxable, cgst, sgst }], subtotal, discountAmount, taxable, cgst, sgst, roundOff, total }.
+function computeBill(lines, discount) {
+  const paise = n => Math.round(n * 100);
+  const amounts = lines.map(l => paise(l.amount));
+  const subtotal = amounts.reduce((a, b) => a + b, 0);
+
+  let off = 0;
+  if (discount) {
+    if (discount.type === 'percent') off = Math.round(subtotal * discount.value / 100);
+    else off = paise(discount.value);
+  }
+  off = Math.min(off, subtotal);
+
+  // Share the discount across lines in proportion to their amounts; the last line takes the remainder.
+  let given = 0;
+  const out = amounts.map((amt, i) => {
+    const share = i === amounts.length - 1 ? off - given : (subtotal ? Math.round(off * amt / subtotal) : 0);
+    given += share;
+    const net = amt - share;
+    const rate = lines[i].gstRate;
+    const taxable = Math.round(net / (1 + rate / 100));   // MRP already includes GST
+    const gst = net - taxable;
+    const cgst = Math.round(gst / 2);
+    return { discount: share / 100, net: net / 100, taxable: taxable / 100, cgst: cgst / 100, sgst: (gst - cgst) / 100 };
+  });
+  const sum = key => Math.round(out.reduce((a, l) => a + l[key] * 100, 0));
+  const net = subtotal - off;
+  const total = Math.round(net / 100) * 100;                 // nearest rupee
+  return {
+    lines: out,
+    subtotal: subtotal / 100, discountAmount: off / 100,
+    taxable: sum('taxable') / 100, cgst: sum('cgst') / 100, sgst: sum('sgst') / 100,
+    roundOff: (total - net) / 100, total: total / 100
+  };
+}
+
+// Check a discount from the request: { type: "percent", value: 0..30 } or { type: "flat", value: 0..subtotal }.
+function checkDiscount(d, subtotal) {
+  if (d === undefined || d === null || d === '') return null;
+  if (typeof d !== 'object') throw new HttpError(400, 'discount must be { type, value }');
+  const value = Number(d.value);
+  if (d.type === 'percent') {
+    if (!(value >= 0 && value <= 30)) throw new HttpError(400, 'discount percent must be between 0 and 30');
+    return value ? { type: 'percent', value } : null;
+  }
+  if (d.type === 'flat') {
+    if (!(value >= 0) || !Number.isFinite(value)) throw new HttpError(400, 'flat discount must be 0 or more');
+    if (value > subtotal + 1e-9) throw new HttpError(400, 'flat discount cannot be more than the subtotal');
+    return value ? { type: 'flat', value: round2(value) } : null;
+  }
+  throw new HttpError(400, 'discount type must be "percent" or "flat"');
+}
+
+// Keep only a clean dosage: counts 0..10 for morning/afternoon/night, food, days 1..365, a short note.
+function cleanDosage(d) {
+  if (!d || typeof d !== 'object') return null;
+  const count = v => { const n = Number(v); return n >= 0 && n <= 10 ? round2(n) : 0; };
+  const out = {
+    morning: count(d.morning), afternoon: count(d.afternoon), night: count(d.night),
+    food: ['before', 'after', 'empty'].includes(d.food) ? d.food : null,
+    days: Number(d.days) >= 1 && Number(d.days) <= 365 ? Math.round(Number(d.days)) : null,
+    note: cleanText(d.note, 100)
+  };
+  const empty = !out.morning && !out.afternoon && !out.night && !out.food && !out.days && !out.note;
+  return empty ? null : out;
+}
+
+// Does a bill's customer match this name? (same rule as /api/customers/last)
+function sameCustomer(name, other) {
+  const a = customerKey(name), b = customerKey(other);
+  return !!a && !!b && a[0] === b[0] && similarity(a, b) >= 0.8;
 }
 
 // "2027-08" -> the last day of that month; "2027-08-15" -> that day. null if missing or unreadable.
@@ -736,7 +827,8 @@ async function handleApi(req, res, url) {
       packSize, price: extras.price, stock,
       batch: extras.batch || '', expiry: extras.expiry || '',
       rx: body.rx === true || body.rx === false ? body.rx : null,
-      maker: cleanText(body.maker, 60)
+      maker: cleanText(body.maker, 60),
+      gstRate: body.gstRate
     });
     addItemToIndexes(item);
     await saveNow();
@@ -769,6 +861,12 @@ async function handleApi(req, res, url) {
     if (body.rx !== undefined) {
       if (body.rx !== true && body.rx !== false && body.rx !== null) throw new HttpError(400, 'rx must be true, false or null');
       changes.rx = body.rx;
+    }
+    if (body.gstRate !== undefined) {
+      if (body.gstRate !== null && body.gstRate !== '' && !GST_RATES.includes(Number(body.gstRate))) {
+        throw new HttpError(400, 'gstRate must be 0, 5, 12, 18 or 28 (or empty for the shop default)');
+      }
+      changes.gstRate = body.gstRate === null || body.gstRate === '' ? null : Number(body.gstRate);
     }
     if (!Object.keys(changes).length) throw new HttpError(400, 'nothing to change');
     Object.assign(item, changes);
@@ -817,8 +915,17 @@ async function handleApi(req, res, url) {
       if (unit !== 'pack' && unit !== 'tab') throw new HttpError(400, `line ${n + 1}: unit must be "pack" or "tab"`);
       const packs = unit === 'tab' ? qty / item.packSize : qty;
       needed.set(item.id, (needed.get(item.id) || 0) + packs);
-      prepared.push({ item, qty, unit, packs });
+      prepared.push({ item, qty, unit, packs, dosage: cleanDosage(line.dosage) });
     });
+
+    // Customer, doctor, payment and discount — checked before anything changes.
+    const customer = typeof body.customer === 'string' ? body.customer.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+    const doctor = cleanText(body.doctor, 60);
+    const paymentMode = body.paymentMode === undefined || body.paymentMode === '' ? 'cash' : String(body.paymentMode);
+    if (!PAYMENT_MODES.includes(paymentMode)) throw new HttpError(400, 'paymentMode must be cash, upi, card or udhaar');
+    if (paymentMode === 'udhaar' && !customer) throw new HttpError(400, 'an udhaar bill needs a customer name');
+    const subtotalCheck = round2(prepared.reduce((a, x) => a + round2(x.packs * x.item.price), 0));
+    const discount = checkDiscount(body.discount, subtotalCheck);
 
     for (const [id, packs] of needed) {
       const item = byId.get(id);
@@ -828,19 +935,28 @@ async function handleApi(req, res, url) {
     }
 
     // Everything checks out: reduce stock and record the bill.
-    const billLines = prepared.map(({ item, qty, unit, packs }) => {
+    const defaultRate = Number(db.settings.defaultGstRate) || 0;
+    const billLines = prepared.map(({ item, qty, unit, packs, dosage }) => {
       item.stock = Math.round((item.stock - packs) * 10000) / 10000;
-      return { id: item.id, name: item.name, qty, unit, price: item.price, amount: round2(packs * item.price) };
+      return {
+        id: item.id, name: item.name, qty, unit, price: item.price, amount: round2(packs * item.price),
+        gstRate: item.gstRate === null || item.gstRate === undefined ? defaultRate : item.gstRate,
+        batch: item.batch || '', expiry: item.expiry || '', rx: item.rx, dosage
+      };
     });
+    // Every total is worked out here from the stock prices — totals sent by the browser are ignored.
+    const money = computeBill(billLines, discount);
+    billLines.forEach((l, i) => Object.assign(l, money.lines[i]));
     const lastNo = db.bills.reduce((max, b) => Math.max(max, b.billNo || 0), 1000);
-    // Optional customer name ("Sharma ji"), trimmed to 40 characters.
-    const customer = typeof body.customer === 'string' ? body.customer.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
     const bill = {
       billNo: lastNo + 1,
       time: new Date().toISOString(),
-      customer,
+      customer, doctor, paymentMode,
+      discount: discount ? { ...discount, amount: money.discountAmount } : null,
       lines: billLines,
-      total: round2(billLines.reduce((s, l) => s + l.amount, 0))
+      subtotal: money.subtotal, discountAmount: money.discountAmount,
+      taxable: money.taxable, cgst: money.cgst, sgst: money.sgst,
+      roundOff: money.roundOff, total: money.total
     };
     db.bills.push(bill);
     await saveNow();
@@ -852,6 +968,46 @@ async function handleApi(req, res, url) {
     const today = localDateKey(new Date());
     const bills = db.bills.filter(b => localDateKey(new Date(b.time)) === today).reverse();
     return sendJson(res, 200, { bills, total: round2(bills.reduce((s, b) => s + b.total, 0)), count: bills.length });
+  }
+
+  // GET /api/settings, PUT /api/settings — shop details for the printed bill
+  if (p === '/api/settings' && method === 'GET') return sendJson(res, 200, db.settings);
+  if (p === '/api/settings' && method === 'PUT') {
+    const body = await readJson(req);
+    const next = { ...db.settings };
+    const text = (key, max) => {
+      if (body[key] === undefined) return;
+      const v = String(body[key] == null ? '' : body[key]).replace(/\s+/g, ' ').trim();
+      if (v.length > max) throw new HttpError(400, `${key} must be at most ${max} characters`);
+      next[key] = v;
+    };
+    text('shopName', 60); text('address', 200); text('phone', 20); text('drugLicenceNo', 60);
+    text('gstin', 15); text('upiId', 60);
+    next.gstin = next.gstin.toUpperCase();
+    if (next.gstin && !/^[0-9A-Z]{15}$/.test(next.gstin)) throw new HttpError(400, 'GSTIN must be exactly 15 letters/digits');
+    if (next.upiId && !/^[^@\s]+@[^@\s]+$/.test(next.upiId)) throw new HttpError(400, 'UPI ID must look like name@bank');
+    if (body.defaultGstRate !== undefined) {
+      if (!GST_RATES.includes(Number(body.defaultGstRate))) throw new HttpError(400, 'defaultGstRate must be 0, 5, 12, 18 or 28');
+      next.defaultGstRate = Number(body.defaultGstRate);
+    }
+    if (body.paper !== undefined) {
+      if (!['A5', '80mm'].includes(body.paper)) throw new HttpError(400, 'paper must be "A5" or "80mm"');
+      next.paper = body.paper;
+    }
+    db.settings = next;
+    await saveNow();
+    return sendJson(res, 200, db.settings);
+  }
+
+  // GET /api/udhaar?name=Sharma ji — how much this customer owes (all udhaar bills)
+  if (method === 'GET' && p === '/api/udhaar') {
+    const name = (url.searchParams.get('name') || '').trim();
+    if (!customerKey(name)) throw new HttpError(400, 'name is required');
+    const bills = db.bills.filter(b => b.paymentMode === 'udhaar' && sameCustomer(name, b.customer));
+    return sendJson(res, 200, {
+      name, count: bills.length, total: round2(bills.reduce((a, b) => a + b.total, 0)),
+      bills: bills.map(b => ({ billNo: b.billNo, time: b.time, customer: b.customer, total: b.total }))
+    });
   }
 
   // GET /api/customers/last?name=Sharma ji — that customer's most recent bill, with today's stock
@@ -916,7 +1072,9 @@ async function handleApi(req, res, url) {
 
   // POST /api/reset — rebuild from the source files, clear bills and aliases
   if (method === 'POST' && p === '/api/reset') {
+    const keepSettings = db.settings;
     db = freshDb();
+    db.settings = keepSettings || db.settings;   // shop details are not demo data
     buildIndex();
     await saveNow();
     console.log(`[reset] reloaded ${db.stock.length} medicines from ${db.source}`);
@@ -1093,4 +1251,4 @@ process.on('SIGINT', async () => {
 // Start only when run directly (node server.js); tests can require() the salt helpers.
 if (require.main === module) start();
 
-module.exports = { parseSalt, saltKey, canonicalSalt, customerKey, similarity };
+module.exports = { parseSalt, saltKey, canonicalSalt, customerKey, similarity, computeBill };

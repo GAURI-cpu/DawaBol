@@ -30,6 +30,11 @@
     listening: false,
     recognition: null,
     nextKey: 1,
+    discount: null,            // { type: "percent"|"flat", value } or null
+    paymentMode: 'cash',       // cash | upi | card | udhaar
+    doctor: '',                // "Dr. Mehta"
+    askedDoctor: false,        // the Rx doctor question is asked only once per bill
+    settings: { defaultGstRate: 5, paper: 'A5' },   // shop details (loaded from the server)
     stockIn: [],               // purchase lines waiting for confirm: [{ key, item, qty, unit, batch, expiry, price }]
     newItem: null,             // new-medicine card values (or null)
     focus: 'bill',             // what the chemist worked on last: "bill" or "stockin" (for replies and "haan")
@@ -73,7 +78,37 @@
     return round2(packs * line.item.price);
   }
 
-  function billTotal() { return round2(state.lines.reduce((s, l) => s + lineAmount(l), 0)); }
+  // GST % of an item: its own rate, else the shop's default.
+  function gstRateOf(item) {
+    if (item.gstRate !== null && item.gstRate !== undefined && item.gstRate !== '') return Number(item.gstRate);
+    const d = Number(state.settings.defaultGstRate);
+    return Number.isFinite(d) ? d : 5;
+  }
+
+  // Subtotal, discount, taxable value, CGST, SGST, round off and total for the current bill.
+  // MRP already includes GST. Worked in paise so the parts add up; the server does the same sum.
+  function computeTotals() {
+    const amounts = state.lines.map(l => Math.round(lineAmount(l) * 100));
+    const subtotal = amounts.reduce((a, b) => a + b, 0);
+    let off = 0;
+    if (state.discount) off = state.discount.type === 'percent' ? Math.round(subtotal * state.discount.value / 100) : Math.round(state.discount.value * 100);
+    off = Math.min(off, subtotal);
+    let given = 0, taxable = 0, cgst = 0, sgst = 0;
+    amounts.forEach((amt, i) => {
+      const share = i === amounts.length - 1 ? off - given : (subtotal ? Math.round(off * amt / subtotal) : 0);
+      given += share;
+      const net = amt - share;
+      const tx = Math.round(net / (1 + gstRateOf(state.lines[i].item) / 100));
+      const c = Math.round((net - tx) / 2);
+      taxable += tx; cgst += c; sgst += net - tx - c;
+    });
+    const net = subtotal - off;
+    const total = Math.round(net / 100) * 100;
+    return { subtotal: subtotal / 100, discountAmount: off / 100, taxable: taxable / 100, cgst: cgst / 100, sgst: sgst / 100,
+      roundOff: (total - net) / 100, total: total / 100 };
+  }
+
+  function billTotal() { return computeTotals().total; }
 
   // Create an element with an optional class and text.
   function el(tag, className, text) {
@@ -184,9 +219,14 @@
   // existing line as it is) and ask "kitne patte?".  `first` puts that question at the front.
   function addFromSegment(item, segment, first) {
     const unit = segment.unit || 'pack';
-    if (!segment.qtyMissing) return addLine(item, segment.qty, unit);
+    if (!segment.qtyMissing) {
+      const added = addLine(item, segment.qty, unit);
+      if (segment.dosage) added.dosage = segment.dosage;
+      return added;
+    }
     const existing = state.lines.find(l => l.item.id === item.id && l.unit === unit);
     const line = existing || addLine(item, 1, unit);
+    if (segment.dosage) line.dosage = segment.dosage;
     askQty(line, first);
     return line;
   }
@@ -216,6 +256,10 @@
     state.questions = [];
     state.saved = null;
     state.info = null;
+    state.discount = null;
+    state.paymentMode = 'cash';
+    state.askedDoctor = false;
+    setDoctor('');
     setCustomer('');
     clearInsights();
     $('saved').hidden = true;
@@ -259,6 +303,8 @@
       if (sameBrand && distinct) return t('chooseStrength', { name: brand, list: strengths.join(t('or')) });
       return t('choose', { name: brand });
     }
+    if (q.type === 'doctor') return t('askDoctor');
+    if (q.type === 'customer') return t('askCustomer');
     return t('notFoundPick', { name: q.segment.spokenName });
   }
 
@@ -296,6 +342,7 @@
       setQty(line, n);
       return true;
     }
+    if (q.type === 'doctor' || q.type === 'customer') return answerPersonQuestion(q, text);
     // choose / notfound
     if (/^(skip|chhodo|chodo|chhodein|chhodiye|rehne do|jane do)$/.test(P.normalize(text))) {
       dropQuestion(q);
@@ -491,6 +538,7 @@
       resetBill(); return say(t('cancelled'));
     }
     if (cmd === 'cheaper') return swapToCheaper(state.lines[state.lines.length - 1]);
+    if (cmd === 'print') return printBill();
     if (cmd === 'removeLast') {
       const last = state.lines[state.lines.length - 1];
       if (!last) return say(t('billEmpty'));
@@ -505,8 +553,24 @@
   async function confirmBill() {
     if (!state.lines.length) { render(); return say(t('billEmpty')); }
     if (state.questions.length) { render(); return say(spokenPrompt(state.questions[0])); }
+    // Udhaar is written against a person: ask whose account if there is no name.
+    if (state.paymentMode === 'udhaar' && !state.customer) {
+      state.questions.unshift({ id: nextQuestionId++, type: 'customer', thenConfirm: true });
+      render();
+      return say(t('askCustomer'));
+    }
+    // An Rx medicine and no doctor: ask once. "Skip" (or any answer) carries on with saving.
+    if (!state.doctor && !state.askedDoctor && state.lines.some(l => l.item.rx === true)) {
+      state.askedDoctor = true;
+      state.questions.unshift({ id: nextQuestionId++, type: 'doctor', thenConfirm: true });
+      render();
+      return say(t('askDoctor'));
+    }
 
-    const body = { lines: state.lines.map(l => ({ id: l.item.id, qty: l.qty, unit: l.unit })), customer: state.customer };
+    const body = {
+      lines: state.lines.map(l => ({ id: l.item.id, qty: l.qty, unit: l.unit, dosage: l.dosage || null })),
+      customer: state.customer, doctor: state.doctor, paymentMode: state.paymentMode, discount: state.discount
+    };
     const res = await api('/api/bills', { method: 'POST', body });
 
     if (res.status === 201) {
@@ -518,10 +582,11 @@
       render();
       billCard().hidden = true;
       $('saved').hidden = false;
-      $('saved-billno').textContent = `#${bill.billNo} · ${money(bill.total)}`;
+      $('saved-billno').textContent = `#${bill.billNo} · ${money(bill.total)} · ${t('pay_' + bill.paymentMode)}`;
       $('btn-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent(whatsappText(bill));
+      showSavedInvoice(bill);
       stockDirty = true;
-      return say(t('savedSay', { total: money(bill.total) }));
+      return say(t('savedSay', { total: money(bill.total) }) + (bill.paymentMode === 'udhaar' ? '. ' + t('udhaarWritten', { name: bill.customer }) : ''));
     }
     if (res.status === 409) {
       // Not enough stock: say what the server said and keep the bill so it can be fixed.
@@ -535,16 +600,27 @@
   function whatsappText(bill) {
     const when = new Date(bill.time).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
     const rows = ['DawaBol', `Bill #${bill.billNo}`, when].concat(bill.customer ? [bill.customer] : [], ['']);
+    if (bill.doctor) rows.splice(rows.length - 1, 0, bill.doctor);
     bill.lines.forEach(l => {
       rows.push(`${l.name} × ${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''} = ${money(l.amount)}`);
+      if (l.dosage) rows.push('   ' + dosageText(l.dosage));
     });
-    rows.push('', `${t('total')}: ${money(bill.total)}`);
+    rows.push('');
+    if (bill.subtotal !== undefined) {
+      rows.push(`${t('subtotal')}: ${money(bill.subtotal)}`);
+      if (bill.discountAmount) rows.push(`${t('discount')}: -${money(bill.discountAmount)}`);
+      rows.push(`GST (CGST ${money(bill.cgst)} + SGST ${money(bill.sgst)})`);
+      if (bill.roundOff) rows.push(`${t('roundOff')}: ${money(bill.roundOff)}`);
+    }
+    rows.push(`${t('total')}: ${money(bill.total)}`);
+    if (bill.paymentMode) rows.push(`${t('payment')}: ${t('pay_' + bill.paymentMode)}`);
+    if (bill.lines.some(l => l.dosage)) rows.push('', t('asAdvised'));
     return rows.join('\n');
   }
 
   // The closing reply: ask the next question, or read the total.
   // A double-dose warning is spoken once per ingredient per bill; the banner stays on screen.
-  async function finishReply() {
+  async function finishReply(lead) {
     await refreshInsights();
     render();
     let text = '';
@@ -556,7 +632,7 @@
     }
     const fresh = state.warnings.filter(w => !state.spokenWarnings.has(w.ingredient));
     fresh.forEach(w => state.spokenWarnings.add(w.ingredient));
-    const all = [text].concat(fresh.map(warningText)).filter(Boolean).join(' ');
+    const all = [typeof lead === 'string' ? lead : ''].concat([text], fresh.map(warningText)).filter(Boolean).join(' ');
     say(all, !all);
   }
 
@@ -585,7 +661,16 @@
 
     // 1) A pending question gets the first chance (unless this is clearly a repeat or a shop question).
     const q = state.questions[0];
-    if (q && !special && await answerQuestion(q, text)) return finishReply();
+    // "din mein teen baar ..." on its own: the dosage of the last medicine, never a new line or a quantity.
+    if (!cmd && !special && state.lines.length && !P.parse(text).length && P.readDosage(text) && (!q || q.type === 'qty')) {
+      state.lines[state.lines.length - 1].dosage = P.readDosage(text);
+      return finishReply();
+    }
+    if (q && !special) {
+      const answered = await answerQuestion(q, text);
+      if (answered === 'done') return;            // the answer already saved the bill and spoke
+      if (answered) return finishReply();
+    }
 
     // 2) Commands: haan / naya bill / last hatao / sasta wala.
     if (cmd) { await runCommand(cmd); return; }
@@ -605,19 +690,41 @@
     // 5) A new order, maybe with a customer name: "Sharma ji ke liye Telma 40 ek patta".
     state.info = null;
     let orderText = text;
-    const customer = P.detectCustomer(text);
+    // "Dolo ka dose: din mein do baar ..." -> the dosage of that line on the bill
+    const doseFor = P.detectDoseFor(text);
+    if (doseFor) {
+      const line = lineByName(doseFor.name) || state.lines[state.lines.length - 1];
+      if (!line) return say(t('billEmpty'));
+      line.dosage = doseFor.dosage;
+      return finishReply();
+    }
+    // Doctor, discount and payment can be said anywhere in the order; take them out first.
+    const notes = [];
+    const doctor = P.detectDoctor(orderText);
+    if (doctor) { setDoctor(doctor.name); orderText = doctor.rest; notes.push(doctor.name); }
+    const discount = P.detectDiscount(orderText);
+    if (discount) {
+      orderText = discount.rest;
+      const ok = setDiscount(discount.type, discount.value);
+      notes.push(ok ? t('discountSet', { text: discountLabel() }) : t('discountBad'));
+    }
+    const payment = P.detectPayment(orderText);
+    if (payment) { state.paymentMode = payment.mode; orderText = payment.rest; notes.push(t('pay_' + payment.mode)); }
+    const customer = P.detectCustomer(orderText);
     if (customer) {
       setCustomer(customer.name);
       orderText = customer.rest;
-      if (!P.parse(orderText).length) { render(); return say(t('customerSet', { name: customer.name })); }
+      if (!P.parse(orderText).length && !notes.length) { render(); return say(t('customerSet', { name: customer.name })); }
     }
     const segments = P.parse(orderText);
+    // Only a doctor / discount / payment was said: confirm it and read the new total.
+    if (!segments.length && notes.length) return finishReply(notes.join('. ') + '.');
     if (!segments.length) {
       // Not understood: repeat the pending question, or say so.
       return say(q ? spokenPrompt(q) : t('notUnderstood'));
     }
     await addSegments(segments);
-    await finishReply();
+    await finishReply(notes.length ? notes.join('. ') + '.' : '');
   }
 
   /* ================================================================ *
@@ -663,6 +770,34 @@
     row.appendChild(clearBtn);
     const card = billCard();
     card.insertBefore(row, $('bill-empty'));
+
+    // Doctor row: "Doctor: [Dr. Mehta] ×"
+    const drow = el('div', 'customer-row');
+    const dlabel = el('label', 'customer-label', t('doctorLabel'));
+    dlabel.setAttribute('for', 'doctor-input');
+    dlabel.dataset.i18n = 'doctorLabel';
+    const dinput = el('input', 'customer-input');
+    dinput.id = 'doctor-input';
+    dinput.type = 'text';
+    dinput.maxLength = 60;
+    dinput.autocomplete = 'off';
+    dinput.placeholder = t('doctorPlaceholder');
+    dinput.dataset.i18nPlaceholder = 'doctorPlaceholder';
+    dinput.addEventListener('input', () => {
+      state.doctor = dinput.value.replace(/\s+/g, ' ').trim().slice(0, 60);
+      $('doctor-clear').hidden = !state.doctor;
+    });
+    const dclear = el('button', 'customer-clear', '×');
+    dclear.id = 'doctor-clear';
+    dclear.type = 'button';
+    dclear.hidden = true;
+    dclear.setAttribute('aria-label', t('clearDoctor'));
+    dclear.dataset.i18nAria = 'clearDoctor';
+    dclear.addEventListener('click', () => { setDoctor(''); dinput.focus(); });
+    drow.appendChild(dlabel);
+    drow.appendChild(dinput);
+    drow.appendChild(dclear);
+    card.insertBefore(drow, $('bill-empty'));
   }
 
   // Number words for speaking quantities: "ek patta", "do patte", "one strip".
@@ -736,6 +871,14 @@
       if (!items.length) return showInfo(null, [], t('lowNone'));
       const row = i => `${shortName(i)} — ${formatQty(i.stock)}`;
       return showInfo(t('lowTitle'), items.map(row), t('lowSay', { list: items.slice(0, 5).map(row).join(', ') }));
+    }
+    if (query.type === 'udhaar') {
+      if (!query.name) return say(t('askWhose'));
+      const res = await api('/api/udhaar?name=' + encodeURIComponent(query.name));
+      if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+      return showInfo(null, [], res.data.total > 0
+        ? t('udhaarSay', { name: query.name, total: money(res.data.total), n: res.data.count })
+        : t('udhaarNone', { name: query.name }));
     }
     if (query.type === 'expiry') {
       const res = await api('/api/expiring?days=90&limit=20');
@@ -1007,7 +1150,8 @@
   // Inline edit form under a stock row: stock, price, batch, expiry, Rx.
   function openEdit(li, item) {
     if (li.lastElementChild && li.lastElementChild.className === 'edit-form') { li.removeChild(li.lastElementChild); return; }
-    const v = { stock: item.stock, price: item.price, batch: item.batch || '', expiry: item.expiry || '', rx: item.rx === null ? '' : String(item.rx) };
+    const v = { stock: item.stock, price: item.price, batch: item.batch || '', expiry: item.expiry || '', rx: item.rx === null ? '' : String(item.rx),
+      gstRate: item.gstRate === null || item.gstRate === undefined ? '' : String(item.gstRate) };
     const form = el('div', 'edit-form');
     const grid = el('div', 'form-grid');
     const field = (key, labelKey, type, choices) => {
@@ -1034,13 +1178,16 @@
     field('batch', 'fieldBatch', 'text');
     field('expiry', 'fieldExpiry', 'text');
     field('rx', 'fieldRx', null, [['', t('rxUnknown')], ['true', t('rxYes')], ['false', t('rxNo')]]);
+    field('gstRate', 'fieldGst', null, [['', t('gstDefault', { n: state.settings.defaultGstRate })], ['0', '0%'], ['5', '5%'], ['12', '12%'], ['18', '18%'], ['28', '28%']]);
     form.appendChild(grid);
+    form.appendChild(el('p', 'item-meta', t('gstNote')));
     const actions = el('div', 'form-actions');
     actions.appendChild(button('btn btn-ghost', t('cancel'), () => { li.removeChild(form); }));
     actions.appendChild(button('btn btn-primary', t('save'), async () => {
       const body = {
         stock: Number(v.stock), price: Number(v.price), batch: v.batch, expiry: v.expiry,
-        rx: v.rx === 'true' ? true : v.rx === 'false' ? false : null
+        rx: v.rx === 'true' ? true : v.rx === 'false' ? false : null,
+        gstRate: v.gstRate === '' ? null : Number(v.gstRate)
       };
       const res = await api('/api/stock/' + encodeURIComponent(item.id), { method: 'PATCH', body });
       if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
@@ -1132,6 +1279,453 @@
     await loadStock();
   }
 
+  /* ================================================================ *
+   * Discount, payment, doctor
+   * ================================================================ */
+
+  // Set the discount: percent 0..30, or a flat amount up to the subtotal. Returns false if not allowed.
+  function setDiscount(type, value) {
+    const v = Number(value);
+    if (!(v >= 0) || !Number.isFinite(v)) return false;
+    if (type === 'percent' && v > 30) return false;
+    if (type === 'flat' && v > computeTotals().subtotal + 1e-9 && state.lines.length) return false;
+    state.discount = v ? { type, value: round2(v) } : null;
+    return true;
+  }
+
+  // "10%" or "₹20"
+  function discountLabel() {
+    if (!state.discount) return '';
+    return state.discount.type === 'percent' ? `${formatQty(state.discount.value)}%` : money(state.discount.value);
+  }
+
+  // Set or clear the doctor's name ("Dr. Mehta") and show it in the box on the bill.
+  function setDoctor(name) {
+    state.doctor = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const input = $('doctor-input');
+    if (input) input.value = state.doctor;
+    const clearBtn = $('doctor-clear');
+    if (clearBtn) clearBtn.hidden = !state.doctor;
+  }
+
+  // The bill line whose brand sounds like a spoken name ("dolo" -> Dolo 650 Tablet).
+  function lineByName(name) {
+    const key = P.phon(name);
+    let best = null, bestScore = 0.7;
+    state.lines.forEach(l => {
+      const s = P.similarity(key, P.phon(l.item.brand || l.item.name));
+      if (s > bestScore) { best = l; bestScore = s; }
+    });
+    return best;
+  }
+
+  // Answer "Doctor ka naam?" / "Kis ke khate mein?" and then carry on saving the bill.
+  async function answerPersonQuestion(q, text) {
+    const norm = P.normalize(text);
+    const skip = /^(skip|chhodo|chodo|chhodein|nahi|nahin|no|pata nahi|rehne do)$/.test(norm);
+    if (q.type === 'doctor') {
+      if (!skip) {
+        const d = P.detectDoctor(text);
+        const words = norm.replace(/[,.;]/g, ' ').split(' ').filter(w => w && !['dr', 'doctor', 'ji', 'sahab'].includes(w));
+        if (d) setDoctor(d.name);
+        else if (words.length && words.length <= 3 && !P.parse(text).some(sg => sg.strength)) setDoctor('Dr. ' + words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '));
+        else return false;
+      }
+    } else {
+      if (skip) return false;
+      const c = P.detectCustomer(text + ' ke liye');
+      if (!c) return false;
+      setCustomer(c.name);
+    }
+    dropQuestion(q);
+    if (q.thenConfirm) { await confirmBill(); return 'done'; }
+    return true;
+  }
+
+  /* ================================================================ *
+   * Dosage (only what the chemist says — the app never suggests a dose)
+   * ================================================================ */
+
+  // "Subah 1 · Dopahar 1 · Raat 1 · khane ke baad · 5 din"
+  function dosageText(d) {
+    if (!d) return '';
+    const parts = [];
+    if (d.morning) parts.push(`${t('doseMorning')} ${formatQty(d.morning)}`);
+    if (d.afternoon) parts.push(`${t('doseAfternoon')} ${formatQty(d.afternoon)}`);
+    if (d.night) parts.push(`${t('doseNight')} ${formatQty(d.night)}`);
+    if (d.food) parts.push(t('food_' + d.food));
+    if (d.days) parts.push(t('doseDays', { n: d.days }));
+    if (d.note) parts.push(d.note);
+    return parts.join(' · ');
+  }
+
+  // Small inline SVG icons: sun (morning), high sun (afternoon), moon (night), plate (food).
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function icon(kind, size) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size || 18));
+    svg.setAttribute('height', String(size || 18));
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'dose-icon dose-' + kind);
+    const add = (tag, attrs) => {
+      const n = document.createElementNS(SVG_NS, tag);
+      Object.keys(attrs).forEach(k => n.setAttribute(k, attrs[k]));
+      svg.appendChild(n);
+    };
+    const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' };
+    if (kind === 'morning') {          // sun rising over a line
+      add('path', Object.assign({ d: 'M3 18h18M6.5 18a5.5 5.5 0 0 1 11 0M12 6v2.5M5.2 9.2l1.7 1.7M18.8 9.2l-1.7 1.7' }, stroke));
+    } else if (kind === 'afternoon') { // full sun high up
+      add('circle', Object.assign({ cx: '12', cy: '12', r: '4' }, stroke));
+      add('path', Object.assign({ d: 'M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8' }, stroke));
+    } else if (kind === 'night') {     // moon
+      add('path', Object.assign({ d: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z' }, stroke));
+    } else {                           // plate with spoon (food)
+      add('circle', Object.assign({ cx: '11', cy: '12', r: '7' }, stroke));
+      add('circle', Object.assign({ cx: '11', cy: '12', r: '3.5' }, stroke));
+      add('path', Object.assign({ d: 'M21 5v14' }, stroke));
+    }
+    return svg;
+  }
+
+  // Under a bill line: icons + text for the dosage, and a button to add/edit it.
+  function dosageRow(line) {
+    const row = el('div', 'dose-row');
+    const d = line.dosage;
+    if (d) {
+      [['morning', d.morning], ['afternoon', d.afternoon], ['night', d.night]].forEach(([kind, n]) => {
+        if (!n) return;
+        const chip = el('span', 'dose-chip');
+        chip.appendChild(icon(kind));
+        chip.appendChild(el('span', '', formatQty(n)));
+        chip.setAttribute('title', t('dose' + kind.charAt(0).toUpperCase() + kind.slice(1)));
+        row.appendChild(chip);
+      });
+      const extra = [d.food ? t('food_' + d.food) : '', d.days ? t('doseDays', { n: d.days }) : '', d.note || ''].filter(Boolean).join(' · ');
+      if (extra) row.appendChild(el('span', 'dose-text', extra));
+    }
+    const edit = button('dose-edit', d ? t('editDose') : t('addDose'), () => { openDoseEditor(line); });
+    edit.setAttribute('aria-label', `${d ? t('editDose') : t('addDose')}: ${displayName(line.item)}`);
+    row.appendChild(edit);
+    return row;
+  }
+
+  // Inline editor for one line's dosage. Fields start from what the chemist said (or empty).
+  let doseEditKey = null;
+  function openDoseEditor(line) {
+    doseEditKey = doseEditKey === line.key ? null : line.key;
+    render();
+  }
+  function doseEditor(line) {
+    const v = Object.assign({ morning: 0, afternoon: 0, night: 0, food: '', days: '', note: '' }, line.dosage || {});
+    const box = el('div', 'edit-form dose-editor');
+    const grid = el('div', 'form-grid');
+    const field = (key, labelKey, type, choices) => {
+      const wrap = el('label', 'field');
+      wrap.appendChild(el('span', 'field-label', t(labelKey)));
+      let input;
+      if (choices) {
+        input = el('select');
+        choices.forEach(([value, text]) => { const o = el('option', '', text); o.value = value; input.appendChild(o); });
+      } else {
+        input = el('input');
+        input.type = type;
+        if (type === 'number') { input.min = '0'; input.step = '0.5'; input.inputMode = 'decimal'; }
+      }
+      input.value = v[key] === null || v[key] === undefined ? '' : String(v[key]);
+      const set = () => { v[key] = input.value; };
+      input.addEventListener('input', set);
+      input.addEventListener('change', set);
+      wrap.appendChild(input);
+      grid.appendChild(wrap);
+    };
+    field('morning', 'doseMorning', 'number');
+    field('afternoon', 'doseAfternoon', 'number');
+    field('night', 'doseNight', 'number');
+    field('food', 'doseFood', null, [['', '—'], ['before', t('food_before')], ['after', t('food_after')], ['empty', t('food_empty')]]);
+    field('days', 'doseDaysLabel', 'number');
+    field('note', 'doseNote', 'text');
+    box.appendChild(grid);
+    const actions = el('div', 'form-actions');
+    actions.appendChild(button('btn btn-ghost', t('removeDose'), () => { line.dosage = null; doseEditKey = null; return finishReply(); }));
+    actions.appendChild(button('btn btn-primary', t('save'), () => {
+      const n = x => (Number(x) >= 0 ? Number(x) : 0);
+      const d = { morning: n(v.morning), afternoon: n(v.afternoon), night: n(v.night), food: v.food || null,
+        days: Number(v.days) >= 1 ? Math.round(Number(v.days)) : null, note: String(v.note || '').trim().slice(0, 100) };
+      line.dosage = d.morning || d.afternoon || d.night || d.food || d.days || d.note ? d : null;
+      doseEditKey = null;
+      return finishReply();
+    }));
+    box.appendChild(actions);
+    return box;
+  }
+
+  /* ================================================================ *
+   * Money block on the bill: discount input, breakdown, payment buttons
+   * ================================================================ */
+
+  // Build the discount / breakdown / payment controls once, inside the bill card.
+  function buildMoneyControls() {
+    if ($('bill-money')) return;
+    const totalRow = $('bill-total').parentElement;
+    const card = totalRow.parentElement;
+
+    const money = el('div', 'bill-money');
+    money.id = 'bill-money';
+    const disc = el('div', 'discount-row');
+    const label = el('label', 'field-label', t('discount'));
+    label.setAttribute('for', 'discount-value');
+    label.dataset.i18n = 'discount';
+    const type = el('select', 'discount-type');
+    type.id = 'discount-type';
+    type.setAttribute('aria-label', t('discountType'));
+    [['percent', '%'], ['flat', '₹']].forEach(([v, txt]) => { const o = el('option', '', txt); o.value = v; type.appendChild(o); });
+    const value = el('input', 'discount-value');
+    value.id = 'discount-value';
+    value.type = 'number'; value.min = '0'; value.step = 'any'; value.inputMode = 'decimal'; value.placeholder = '0';
+    const apply = () => enqueue(() => {
+      if (!setDiscount(type.value, value.value === '' ? 0 : Number(value.value))) { UI.showToast(t('discountBad'), 'warn'); return; }
+      return finishReply();
+    });
+    value.addEventListener('change', apply);
+    type.addEventListener('change', apply);
+    disc.appendChild(label); disc.appendChild(type); disc.appendChild(value);
+    money.appendChild(disc);
+    const breakdown = el('dl', 'breakdown');
+    breakdown.id = 'bill-breakdown';
+    money.appendChild(breakdown);
+    card.insertBefore(money, totalRow);
+
+    const pay = el('div', 'payment-row');
+    pay.id = 'payment-row';
+    pay.setAttribute('role', 'group');
+    pay.setAttribute('aria-label', t('payment'));
+    ['cash', 'upi', 'card', 'udhaar'].forEach(mode => {
+      const b = button('pay-btn', t('pay_' + mode), () => { state.paymentMode = mode; render(); });
+      b.dataset.mode = mode;
+      pay.appendChild(b);
+    });
+    card.insertBefore(pay, $('btn-confirm').parentElement);
+
+    const note = el('p', 'shop-note');
+    note.id = 'shop-note';
+    note.appendChild(el('span', '', t('shopNote')));
+    const go = button('link-btn', t('openSettings'), () => { UI.setView('today'); const s = $('settings-card'); if (s && s.scrollIntoView) s.scrollIntoView(); });
+    note.appendChild(go);
+    card.insertBefore(note, card.firstChild);
+  }
+
+  // Fill in the money block (called on every render).
+  function renderMoney() {
+    const box = $('bill-breakdown');
+    if (!box || !box.appendChild) return;
+    const tot = computeTotals();
+    clear(box);
+    const row = (label, value, cls) => {
+      box.appendChild(el('dt', cls || '', label));
+      box.appendChild(el('dd', cls || '', value));
+    };
+    if (state.lines.length) {
+      row(t('subtotal'), money(tot.subtotal));
+      if (tot.discountAmount) row(`${t('discount')} (${discountLabel()})`, '−' + money(tot.discountAmount), 'disc');
+      row(t('taxable'), money(tot.taxable), 'tax');
+      row('CGST', money(tot.cgst), 'tax');
+      row('SGST', money(tot.sgst), 'tax');
+      if (tot.roundOff) row(t('roundOff'), money(tot.roundOff), 'tax');
+    }
+    const type = $('discount-type'), value = $('discount-value');
+    if (type && value && document.activeElement !== value) {
+      type.value = state.discount ? state.discount.type : 'percent';
+      value.value = state.discount ? String(state.discount.value) : '';
+    }
+    const pay = $('payment-row');
+    if (pay && pay.children) {
+      [].forEach.call(pay.children, b => b.setAttribute && b.setAttribute('aria-pressed', String(b.dataset.mode === state.paymentMode)));
+    }
+    const note = $('shop-note');
+    if (note) note.hidden = !!(state.settings && state.settings.shopName);
+  }
+
+  /* ================================================================ *
+   * Invoice + dosage slip (screen after saving, and printing)
+   * ================================================================ */
+
+  // The GST invoice as page elements.
+  function buildInvoice(bill) {
+    const st = state.settings || {};
+    const inv = el('div', 'invoice');
+    const head = el('div', 'inv-head');
+    head.appendChild(el('div', 'inv-shop', st.shopName || 'DawaBol'));
+    [st.address, st.phone ? `${t('phone')}: ${st.phone}` : '', st.drugLicenceNo ? `${t('dlNo')}: ${st.drugLicenceNo}` : '',
+      st.gstin ? `GSTIN: ${st.gstin}` : ''].filter(Boolean).forEach(x => head.appendChild(el('div', 'inv-line', x)));
+    head.appendChild(el('div', 'inv-title', t('taxInvoice')));
+    inv.appendChild(head);
+
+    const when = new Date(bill.time).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const meta = el('div', 'inv-meta');
+    [[t('billNo'), '#' + bill.billNo], [t('date'), when], [t('customerLabel'), bill.customer || '—'],
+      [t('doctorLabel'), bill.doctor || '—'], [t('payment'), t('pay_' + (bill.paymentMode || 'cash'))]]
+      .forEach(([k, v]) => { const d = el('div'); d.appendChild(el('span', 'k', k + ': ')); d.appendChild(el('strong', '', v)); meta.appendChild(d); });
+    inv.appendChild(meta);
+
+    const table = el('table', 'inv-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    [t('item'), t('batch'), t('exp'), t('qty'), 'MRP', 'GST%', t('amount')].forEach(h => hr.appendChild(el('th', '', h)));
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    bill.lines.forEach(l => {
+      const tr = el('tr');
+      [l.name, l.batch || '—', l.expiry || '—', `${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''}`,
+        money(l.price), `${l.gstRate === undefined ? '' : l.gstRate}%`, money(l.amount)].forEach((c, i) => tr.appendChild(el('td', i >= 3 ? 'num' : '', c)));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    inv.appendChild(table);
+
+    const sums = el('dl', 'inv-sums');
+    const sum = (k, v, cls) => { sums.appendChild(el('dt', cls || '', k)); sums.appendChild(el('dd', cls || '', v)); };
+    if (bill.subtotal !== undefined) {
+      sum(t('subtotal'), money(bill.subtotal));
+      if (bill.discountAmount) sum(`${t('discount')}${bill.discount && bill.discount.type === 'percent' ? ` (${bill.discount.value}%)` : ''}`, '−' + money(bill.discountAmount));
+      sum(t('taxable'), money(bill.taxable));
+      sum('CGST', money(bill.cgst));
+      sum('SGST', money(bill.sgst));
+      sum(t('roundOff'), money(bill.roundOff || 0));
+    }
+    sum(t('total'), money(bill.total), 'grand');
+    inv.appendChild(sums);
+    inv.appendChild(el('p', 'inv-thanks', t('thankYou')));
+    return inv;
+  }
+
+  // "Dawai kaise lein" slip in Hindi + simple English: one row per medicine that has a dosage.
+  // Large text for elderly patients. Returns null if no line has a dosage.
+  function buildSlip(bill) {
+    const lines = bill.lines.filter(l => l.dosage);
+    if (!lines.length) return null;
+    const slip = el('div', 'slip');
+    slip.appendChild(el('div', 'slip-title', 'दवाई कैसे लें · How to take your medicines'));
+    if (bill.customer) slip.appendChild(el('div', 'slip-for', bill.customer));
+    lines.forEach(l => {
+      const d = l.dosage;
+      const row = el('div', 'slip-row');
+      row.appendChild(el('div', 'slip-name', l.name));
+      const times = el('div', 'slip-times');
+      [['morning', 'सुबह', 'Morning', d.morning], ['afternoon', 'दोपहर', 'Afternoon', d.afternoon], ['night', 'रात', 'Night', d.night]]
+        .forEach(([kind, hi, en, n]) => {
+          const cell = el('div', n ? 'slip-time' : 'slip-time off');
+          cell.appendChild(icon(kind, 34));
+          cell.appendChild(el('div', 'slip-count', n ? formatQty(n) : '—'));
+          cell.appendChild(el('div', 'slip-label', `${hi} / ${en}`));
+          times.appendChild(cell);
+        });
+      row.appendChild(times);
+      const food = { before: 'खाने से पहले · Before food', after: 'खाने के बाद · After food', empty: 'खाली पेट · Empty stomach' };
+      const extra = el('div', 'slip-extra');
+      if (d.food) { const f = el('span', 'slip-food'); f.appendChild(icon('food', 26)); f.appendChild(el('span', '', food[d.food])); extra.appendChild(f); }
+      if (d.days) extra.appendChild(el('span', 'slip-days', `${d.days} दिन · ${d.days} days`));
+      if (d.note) extra.appendChild(el('span', 'slip-note', d.note));
+      row.appendChild(extra);
+      slip.appendChild(row);
+    });
+    slip.appendChild(el('p', 'slip-advice', 'डॉक्टर की सलाह के अनुसार · As advised by your doctor'));
+    return slip;
+  }
+
+  // Show the invoice, the dosage slip and (for UPI) the pay link + QR in the "saved" card.
+  function showSavedInvoice(bill) {
+    const box = $('saved-invoice');
+    if (!box) return;
+    clear(box);
+    box.appendChild(buildInvoice(bill));
+    const slip = buildSlip(bill);
+    if (slip) box.appendChild(slip);
+    const upi = $('upi-box');
+    if (upi) {
+      clear(upi);
+      const st = state.settings || {};
+      upi.hidden = !(bill.paymentMode === 'upi' && st.upiId);
+      if (!upi.hidden) {
+        const link = upiLink(bill);
+        const a = el('a', 'btn btn-primary upi-link', t('payUpi'));
+        a.href = link;
+        upi.appendChild(a);
+        upi.appendChild(el('p', 'upi-id', `UPI: ${st.upiId}`));
+        const qr = qrCanvas(link);
+        if (qr) upi.appendChild(qr);
+      }
+    }
+  }
+
+  // upi://pay?pa=<upiId>&pn=<shopName>&am=<total>&cu=INR&tn=Bill <no>
+  function upiLink(bill) {
+    const st = state.settings || {};
+    const q = [['pa', st.upiId], ['pn', st.shopName || 'DawaBol'], ['am', bill.total.toFixed(2)], ['cu', 'INR'], ['tn', `Bill ${bill.billNo}`]]
+      .map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+    return 'upi://pay?' + q;
+  }
+
+  // Draw a QR code for a link on a <canvas> (vendored qrcode-generator; no network). null if unavailable.
+  function qrCanvas(text) {
+    if (typeof window.qrcode !== 'function') return null;
+    try {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      const n = qr.getModuleCount(), scale = 5, pad = 4;
+      const canvas = el('canvas', 'upi-qr');
+      canvas.width = canvas.height = (n + pad * 2) * scale;
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', t('upiQr'));
+      const g = canvas.getContext && canvas.getContext('2d');
+      if (!g) return null;
+      g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+      g.fillStyle = '#000';
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + pad) * scale, (r + pad) * scale, scale, scale);
+      return canvas;
+    } catch (e) { return null; }
+  }
+
+  // Print the saved bill (invoice + dosage slip) on A5 or 80 mm paper.
+  function printBill() {
+    if (!state.saved) return say(state.lines.length ? t('printNeedsSave') : t('billEmpty'));
+    const area = $('print-area');
+    clear(area);
+    area.className = 'print-area paper-' + ((state.settings && state.settings.paper) === '80mm' ? '80mm' : 'a5');
+    area.appendChild(buildInvoice(state.saved));
+    const slip = buildSlip(state.saved);
+    if (slip) area.appendChild(slip);
+    if (typeof window.print === 'function') window.print();
+    return say(t('printing'), true);
+  }
+
+  /* ================================================================ *
+   * Shop settings (Today tab)
+   * ================================================================ */
+
+  const SETTING_FIELDS = ['shopName', 'address', 'phone', 'drugLicenceNo', 'gstin', 'upiId', 'defaultGstRate', 'paper'];
+
+  async function loadSettings() {
+    const res = await api('/api/settings');
+    if (res.status === 200) state.settings = res.data;
+    SETTING_FIELDS.forEach(k => { const input = $('set-' + k); if (input) input.value = state.settings[k] === undefined ? '' : String(state.settings[k]); });
+    render();
+  }
+
+  async function saveSettings() {
+    const body = {};
+    SETTING_FIELDS.forEach(k => { const input = $('set-' + k); if (input) body[k] = input.value; });
+    body.defaultGstRate = Number(body.defaultGstRate);
+    const res = await api('/api/settings', { method: 'PUT', body });
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    state.settings = res.data;
+    UI.showToast(t('settingsSaved'), 'ok');
+    render();
+  }
+
   // A snapshot of the bill for tests and debugging.
   function getBill() {
     return {
@@ -1147,6 +1741,9 @@
         .map(l => `${displayName(l.item)} -> ${displayName(l.subs[0])} saves ${money(l.subs[0].saves)}/${l.subs[0].per}`),
       warnings: state.warnings.map(warningText),
       reply: $('reply').textContent,
+      doctor: state.doctor, paymentMode: state.paymentMode, discount: state.discount,
+      totals: state.lines.length ? computeTotals() : null,
+      dosages: state.lines.filter(l => l.dosage).map(l => `${displayName(l.item)}: ${dosageText(l.dosage)}`),
       customer: state.customer,
       stockIn: state.stockIn.map(l => ({ id: l.item.id, name: displayName(l.item), qty: l.qty, unit: l.unit, batch: l.batch, expiry: l.expiry, price: l.price })),
       newItem: state.newItem ? Object.assign({}, state.newItem, { existing: state.newItem.existing ? state.newItem.existing.id : null }) : null,
@@ -1229,6 +1826,8 @@
       li.appendChild(el('span', 'line-amount', money(lineAmount(line))));
       li.appendChild(remove);
       li.appendChild(meta);
+      li.appendChild(dosageRow(line));
+      if (doseEditKey === line.key) li.appendChild(doseEditor(line));
       if (short) {
         li.appendChild(el('div', 'line-stock-note',
           item.stock > 0 ? t('onlyLeft', { n: formatQty(item.stock), unit: unitWord(item, 'pack', item.stock) }) : t('outOfStock')));
@@ -1247,6 +1846,7 @@
     });
 
     $('bill-total').textContent = money(billTotal());
+    renderMoney();
     renderWarnings();
   }
 
@@ -1286,7 +1886,20 @@
       card.appendChild(el('p', 'question-text', promptFor(q)));
       const opts = el('div', 'question-options');
 
-      if (q.type === 'qty') {
+      if (q.type === 'doctor') {
+        opts.appendChild(button('choice choice-skip', t('skip'), async () => {
+          dropQuestion(q);
+          if (q.thenConfirm) return confirmBill();
+          return finishReply();
+        }));
+      } else if (q.type === 'customer') {
+        opts.appendChild(button('choice', t('pay_cash'), async () => {
+          dropQuestion(q);
+          state.paymentMode = 'cash';
+          if (q.thenConfirm) return confirmBill();
+          return finishReply();
+        }));
+      } else if (q.type === 'qty') {
         [1, 2, 3, 5, 10].forEach(n => {
           opts.appendChild(button('choice q-quick', String(n), () => {
             const line = findLine(q.lineKey);
@@ -1606,6 +2219,12 @@
     render();
     loadSaltNames();
     buildCustomerRow();
+    buildMoneyControls();
+    loadSettings();
+    const print = $('btn-print');
+    if (print) print.addEventListener('click', () => enqueue(printBill));
+    const saveSet = $('btn-settings-save');
+    if (saveSet) saveSet.addEventListener('click', () => enqueue(saveSettings));
 
     // Re-measure when the window size or fonts change (Mukta loads after first paint).
     window.addEventListener('resize', measureLayout);

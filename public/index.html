@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0F7A45">
+  <meta name="theme-color" content="#5A3A1E">
   <meta name="description" content="DawaBol — voice billing for chemist shops">
   <title>DawaBol</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,7 +18,7 @@
     <div class="topbar-inner">
       <div class="topbar-row">
         <h1 class="brand">
-          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="currentColor"/><path d="M12 7v10M7 12h10" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="currentColor"/><path d="M12 7v10M7 12h10" stroke="#FFE7B8" stroke-width="2.4" stroke-linecap="round"/></svg>
           DawaBol
         </h1>
         <label class="speech-lang">
@@ -121,7 +121,15 @@
           <span data-i18n="savedTitle">Bill saved</span>
           <span class="saved-no"><span data-i18n="billNo">Bill no.</span> <strong id="saved-billno"></strong></span>
         </p>
-        <div class="saved-actions">
+        <!-- The GST invoice and dosage slip for the saved bill (filled by app.js) -->
+        <div id="saved-invoice" class="saved-invoice"></div>
+        <!-- "Pay with UPI" link + QR (only for UPI bills when a UPI ID is set) -->
+        <div id="upi-box" class="upi-box" hidden></div>
+        <div class="saved-actions saved-actions-3">
+          <button type="button" id="btn-print" class="btn btn-outline">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3.5h10V9M7 17H4.5V10h15v7H17M7 14h10v6.5H7z"/></svg>
+            <span data-i18n="printBill">Print bill</span>
+          </button>
           <a id="btn-whatsapp" class="btn btn-outline" href="#" target="_blank" rel="noopener">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1z"/></svg>
             <span data-i18n="whatsapp">Share on WhatsApp</span>
@@ -220,6 +228,31 @@
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg>
         <span data-i18n="reset">Reset demo data</span>
       </button>
+
+      <!-- Shop settings: printed on every bill -->
+      <div id="settings-card" class="card settings-card">
+        <h3 class="card-title" data-i18n="settingsTitle">Shop settings</h3>
+        <div class="form-grid">
+          <label class="field field-wide"><span class="field-label" data-i18n="setShopName">Shop name</span>
+            <input id="set-shopName" type="text" maxlength="60" autocomplete="organization"></label>
+          <label class="field field-wide"><span class="field-label" data-i18n="setAddress">Address</span>
+            <input id="set-address" type="text" maxlength="200" autocomplete="street-address"></label>
+          <label class="field"><span class="field-label" data-i18n="setPhone">Phone</span>
+            <input id="set-phone" type="tel" maxlength="20" autocomplete="tel"></label>
+          <label class="field"><span class="field-label" data-i18n="setDl">Drug licence no.</span>
+            <input id="set-drugLicenceNo" type="text" maxlength="60"></label>
+          <label class="field"><span class="field-label" data-i18n="setGstin">GSTIN (15 characters)</span>
+            <input id="set-gstin" type="text" maxlength="15" autocapitalize="characters"></label>
+          <label class="field"><span class="field-label" data-i18n="setUpi">UPI ID</span>
+            <input id="set-upiId" type="text" maxlength="60" placeholder="shop@okaxis"></label>
+          <label class="field"><span class="field-label" data-i18n="setDefaultGst">Default GST %</span>
+            <select id="set-defaultGstRate"><option value="0">0%</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select></label>
+          <label class="field"><span class="field-label" data-i18n="setPaper">Paper</span>
+            <select id="set-paper"><option value="A5">A5</option><option value="80mm">80 mm</option></select></label>
+        </div>
+        <p class="item-meta" data-i18n="gstNote">Check GST rates with your accountant.</p>
+        <button type="button" id="btn-settings-save" class="btn btn-primary"><span data-i18n="saveSettings">Save settings</span></button>
+      </div>
     </section>
   </main>
 
@@ -242,6 +275,10 @@
     </button>
   </nav>
 
+  <!-- What gets printed: filled by app.js just before window.print() -->
+  <div id="print-area" class="print-area" aria-hidden="true"></div>
+
+  <script src="/vendor/qrcode-generator.js"></script>
   <script src="/parser.js"></script>
   <script src="/ui.js"></script>
   <script src="/app.js"></script>
