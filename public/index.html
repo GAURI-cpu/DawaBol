@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0F7A45">
+  <meta name="description" content="DawaBol — voice billing for chemist shops">
+  <title>DawaBol</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+  <!-- ============ Top bar: title, UI language, speech language ============ -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-row">
+        <h1 class="brand">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="currentColor"/><path d="M12 7v10M7 12h10" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+          DawaBol
+        </h1>
+        <label class="speech-lang">
+          <span class="speech-lang-label" data-i18n="speechLang">Speech</span>
+          <select id="speech-lang">
+            <option value="hi-IN">hi-IN</option>
+            <option value="en-IN">en-IN</option>
+          </select>
+        </label>
+      </div>
+      <div id="lang-switch" class="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="false">English</button>
+        <button type="button" data-lang="hinglish" aria-pressed="false">Hinglish</button>
+        <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="content">
+
+    <!-- ============ Bill view ============ -->
+    <section id="view-bill" class="view" aria-labelledby="tab-bill">
+
+      <div class="card heard-card">
+        <p class="eyebrow" data-i18n="youSaid">You said</p>
+        <p id="heard" class="heard" data-i18n="heardEmpty">…</p>
+        <p id="reply" class="reply" aria-live="polite"></p>
+      </div>
+
+      <!-- Choice questions, e.g. "Azithral 250 or 500?" — filled by app.js -->
+      <div id="questions" class="questions" aria-live="polite"></div>
+
+      <div class="card bill-card">
+        <div class="bill-head">
+          <h2 data-i18n="billTitle">Bill</h2>
+        </div>
+        <p id="bill-empty" class="empty-state">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          <span data-i18n="emptyBill">Hold the mic and say your order</span>
+        </p>
+        <ul id="bill-lines" class="bill-lines"></ul>
+        <div class="total-row">
+          <span data-i18n="total">Total</span>
+          <strong id="bill-total">₹0.00</strong>
+        </div>
+        <div class="bill-actions">
+          <button type="button" id="btn-cancel" class="btn btn-ghost">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            <span data-i18n="cancel">Cancel</span>
+          </button>
+          <button type="button" id="btn-confirm" class="btn btn-primary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            <span data-i18n="confirm">Confirm bill</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Shown after a bill is saved -->
+      <div id="saved" class="card saved-card" hidden>
+        <p class="saved-title">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>
+          <span data-i18n="savedTitle">Bill saved</span>
+          <span class="saved-no"><span data-i18n="billNo">Bill no.</span> <strong id="saved-billno"></strong></span>
+        </p>
+        <div class="saved-actions">
+          <a id="btn-whatsapp" class="btn btn-outline" href="#" target="_blank" rel="noopener">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1z"/></svg>
+            <span data-i18n="whatsapp">Share on WhatsApp</span>
+          </a>
+          <button type="button" id="btn-new" class="btn btn-primary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span data-i18n="newBill">New bill</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Typing fallback -->
+      <form id="type-form" class="type-row" autocomplete="off">
+        <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type your order</label>
+        <input id="type-input" type="text" inputmode="text" enterkeyhint="send"
+               placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
+        <button type="submit" id="type-add" class="btn btn-outline">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-i18n="add">Add</span>
+        </button>
+      </form>
+
+      <!-- Mic: hold to speak. Kept near the thumb, above the bottom nav. -->
+      <div class="mic-dock">
+        <p id="mic-unsupported" class="notice notice-warn" hidden data-i18n="micUnsupported">
+          Voice input is not available in this browser. Please type your order, or use Chrome.
+        </p>
+        <button type="button" id="mic" class="mic" aria-label="Hold to speak" data-i18n-aria="holdToSpeak">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </button>
+        <p id="mic-label" class="mic-label" data-i18n="holdToSpeak">Hold to speak</p>
+      </div>
+    </section>
+
+    <!-- ============ Stock view ============ -->
+    <section id="view-stock" class="view" aria-labelledby="tab-stock" hidden>
+      <h2 class="view-title" data-i18n="tabStock">Stock</h2>
+      <div class="search-row">
+        <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <label for="stock-search" class="visually-hidden" data-i18n="stockSearchLabel">Search medicines</label>
+        <input id="stock-search" type="search" placeholder="Search name or salt" data-i18n-placeholder="stockSearch">
+      </div>
+      <ul id="stock-list" class="list"></ul>
+    </section>
+
+    <!-- ============ Today view ============ -->
+    <section id="view-today" class="view" aria-labelledby="tab-today" hidden>
+      <h2 class="view-title" data-i18n="todayTitle">Today's sales</h2>
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-label" data-i18n="todayTotal">Total sales</span>
+          <strong id="today-total" class="stat-value">₹0.00</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label" data-i18n="todayCount">Bills</span>
+          <strong id="today-count" class="stat-value">0</strong>
+        </div>
+      </div>
+      <ul id="today-list" class="list"></ul>
+      <button type="button" id="btn-reset" class="btn btn-danger-outline">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg>
+        <span data-i18n="reset">Reset demo data</span>
+      </button>
+    </section>
+  </main>
+
+  <!-- Status line for errors and short messages -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- ============ Bottom navigation ============ -->
+  <nav class="bottom-nav" aria-label="Main">
+    <button type="button" id="tab-bill" data-view="bill" aria-current="page">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3"/></svg>
+      <span data-i18n="tabBill">Bill</span>
+    </button>
+    <button type="button" id="tab-stock" data-view="stock">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5L12 12l8.5-4.5M12 12v9"/></svg>
+      <span data-i18n="tabStock">Stock</span>
+    </button>
+    <button type="button" id="tab-today" data-view="today">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+      <span data-i18n="tabToday">Today</span>
+    </button>
+  </nav>
+
+  <script src="/parser.js"></script>
+  <script src="/ui.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
