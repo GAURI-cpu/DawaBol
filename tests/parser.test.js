@@ -82,6 +82,57 @@ test('"aadha patta Dolo 650" -> qty 0.5', () => seg(P.parse('aadha patta Dolo 65
 test('segments with no name are dropped: "do patta"', () => eq(P.parse('do patta').length, 0, 'segments'));
 test('Devanagari "और" splits: "डोलो 650 और पैन डी"', () => eq(P.parse('डोलो 650 और पैन डी').length, 2, 'segments'));
 
+/* ---------- spoken numbers -> strength ---------- */
+test('"dolo six fifty do patta" -> strength 650, qty 2', () =>
+  seg(P.parse('dolo six fifty do patta')[0], { spokenName: 'dolo', strength: '650', qty: 2, unit: 'pack' }));
+test('"डोलो छह सौ पचास दो पत्ता" -> strength 650, qty 2', () => {
+  const s = P.parse('डोलो छह सौ पचास दो पत्ता');
+  eq(s.length, 1, 'segments');
+  seg(s[0], { spokenName: 'dolo', strength: '650', qty: 2, unit: 'pack' });
+});
+test('"azithral paanch sau ek patta" -> strength 500, qty 1', () =>
+  seg(P.parse('azithral paanch sau ek patta')[0], { spokenName: 'azithral', strength: '500', qty: 1, qtyMissing: false }));
+test('"dolo 650 do patta" still works', () =>
+  seg(P.parse('dolo 650 do patta')[0], { spokenName: 'dolo', strength: '650', qty: 2 }));
+test('English number phrases -> digits', () => {
+  eq(P.normalize('dolo six fifty'), 'dolo 650');
+  eq(P.normalize('dolo five hundred'), 'dolo 500');
+  eq(P.normalize('dolo six hundred fifty'), 'dolo 650');
+  eq(P.normalize('dolo six hundred and fifty'), 'dolo 650');
+  eq(P.normalize('azithral two fifty'), 'azithral 250');
+  eq(P.normalize('telma forty'), 'telma 40');
+  eq(P.normalize('allegra one twenty'), 'allegra 120');
+  eq(P.normalize('augmentin six twenty five'), 'augmentin 625');
+});
+test('Hindi/Hinglish number phrases -> digits', () => {
+  eq(P.normalize('dolo chhe sau pachaas'), 'dolo 650');
+  eq(P.normalize('dolo chah sau pachas'), 'dolo 650');
+  eq(P.normalize('azithral paanch sau'), 'azithral 500');
+  eq(P.normalize('azithral do sau pachaas'), 'azithral 250');
+  eq(P.normalize('telma chaalis'), 'telma 40');
+  eq(P.normalize('telma chalis'), 'telma 40');
+  eq(P.normalize('allegra ek sau bees'), 'allegra 120');
+  eq(P.normalize('augmentin chhe sau pachchees'), 'augmentin 625');
+  eq(P.normalize('अलेग्रा एक सौ बीस'), 'alegra 120');
+  eq(P.normalize('टेल्मा चालीस'), 'telma 40');
+});
+test('small quantity words stay quantities', () => {
+  seg(P.parse('Pan D ek strip')[0], { spokenName: 'pan d', strength: '', qty: 1 });
+  seg(P.parse('pan d ek')[0], { spokenName: 'pan d', strength: '', qty: 1, qtyMissing: false });
+  seg(P.parse('dolo do patta')[0], { spokenName: 'dolo', strength: '', qty: 2 });
+  seg(P.parse('telma chalis teen patte')[0], { spokenName: 'telma', strength: '40', qty: 3 });
+  seg(P.parse('dolo 650 paanch sau goli')[0], { strength: '650', qty: 500, unit: 'tab' });
+});
+test('"saath" alone still splits: "dolo 650 saath mein pan d"', () => eq(P.parse('dolo 650 saath pan d').length, 2, 'segments'));
+test('readNumber("pachchees") -> 25, readNumber("ek sau") -> 100, readNumber("aadha") -> 0.5', () => {
+  eq(P.readNumber('pachchees'), 25); eq(P.readNumber('ek sau'), 100); eq(P.readNumber('aadha'), 0.5);
+});
+test('pickOption("paanch sau") -> Azithral 500', () => {
+  const opts = [{ id: 'A', name: 'Azithral 250 Tablet', brand: 'Azithral', strength: '250' },
+    { id: 'B', name: 'Azithral 500 Tablet', brand: 'Azithral', strength: '500' }];
+  eq(P.pickOption('paanch sau', opts).id, 'B');
+});
+
 /* ---------- detectCommand ---------- */
 test('"haan" -> confirm', () => eq(P.detectCommand('haan'), 'confirm'));
 test('"Theek hai" -> confirm', () => eq(P.detectCommand('Theek hai'), 'confirm'));
@@ -112,6 +163,28 @@ test('decide: best 0.40 -> notfound with options', () => {
   eq(r.status, 'notfound'); eq(r.options.length, 2, 'options');
 });
 test('decide: no candidates -> notfound', () => eq(P.decide([], {}).status, 'notfound'));
+test('decide: spoken strength matches exactly one close candidate -> ok', () => {
+  const r = P.decide([{ item: item('A', 'Azithral 250 Tablet', '250'), score: 0.95 },
+    { item: item('B', 'Azithral 500 Tablet', '500'), score: 0.93 }], { strength: '500' });
+  eq(r.status, 'ok'); eq(r.item.id, 'B', 'item');
+});
+test('decide: two candidates with the spoken strength -> still choose', () => {
+  const r = P.decide([{ item: { ...item('T', 'Azithral 500 Tablet', '500'), form: 'tablet' }, score: 1.15 },
+    { item: { ...item('I', 'Azithral 500mg Injection', '500'), form: 'injection' }, score: 1.15 }], { strength: '500' });
+  eq(r.status, 'choose');
+});
+test('decide: choose options -> spoken strength first, then tablets/capsules', () => {
+  const r = P.decide([
+    { item: { ...item('INJ', 'Azithral 500mg Injection', '500'), form: 'injection' }, score: 1.0 },
+    { item: { ...item('SYR', 'Azithral 200 Liquid', '200'), form: 'syrup' }, score: 1.0 },
+    { item: { ...item('TAB', 'Azithral 250 Tablet', '250'), form: 'tablet' }, score: 0.98 }], {});
+  eq(r.status, 'choose'); eq(r.options.map(o => o.id), ['TAB', 'INJ', 'SYR'], 'order');
+  const r2 = P.decide([
+    { item: { ...item('TAB', 'Azithral 500 Tablet', '500'), form: 'tablet' }, score: 1.15 },
+    { item: { ...item('INJ', 'Azithral 500mg Injection', '500'), form: 'injection' }, score: 1.15 },
+    { item: { ...item('T2', 'Azithral Tablet', ''), form: 'tablet' }, score: 1.12 }], { strength: '500' });
+  eq(r2.options.map(o => o.id), ['TAB', 'INJ', 'T2'], 'order with strength');
+});
 test('decide: accepts the raw /api/match response { results }', () =>
   eq(P.decide({ results: [{ item: item('M1', 'A', ''), score: 0.9 }] }, {}).status, 'ok'));
 

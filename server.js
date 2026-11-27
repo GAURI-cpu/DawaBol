@@ -101,6 +101,7 @@ function loadSource() {
 
 let db = null;            // { source, stock, bills, aliases }
 let byId = new Map();     // id -> item
+let indexById = new Map(); // id -> position in db.stock
 
 function freshDb() {
   const { source, stock } = loadSource();
@@ -212,9 +213,11 @@ function buildIndex() {
   const t0 = Date.now();
   buckets = new Map();
   byId = new Map();
+  indexById = new Map();
   searchText = new Array(db.stock.length);
   db.stock.forEach((item, i) => {
     byId.set(item.id, item);
+    indexById.set(item.id, i);
     searchText[i] = `${item.name}|${item.brand}|${item.salt}`.toLowerCase();
     const p = phon(item.brand);
     if (!p) return;
@@ -225,6 +228,143 @@ function buildIndex() {
     group.get(p).push(i);
   });
   console.log(`[index] ${db.stock.length} items, ${buckets.size} buckets, built in ${Date.now() - t0} ms`);
+  buildSaltIndex();
+}
+
+/* ------------------------------------------------------------------ *
+ * 3b. Salt intelligence: which medicines share the same ingredients
+ * ------------------------------------------------------------------ */
+
+// Different spellings of the same ingredient -> one name.
+const SALT_SYNONYMS = {
+  'amoxycillin': 'amoxicillin',
+  'acetaminophen': 'paracetamol',
+  'paracetamol/acetaminophen': 'paracetamol',
+  'potassium clavulanate': 'clavulanic acid',
+  'clavulanate potassium': 'clavulanic acid',
+  'cetrizine': 'cetirizine',
+  'cholecalciferol': 'vitamin d3',
+  'vitamin d3 (cholecalciferol)': 'vitamin d3'
+};
+
+// Clean up one ingredient name: lowercase, single spaces, "Thiamine(Vitamin B1)" -> "thiamine (vitamin b1)".
+function canonicalSalt(name) {
+  const n = String(name || '').toLowerCase().replace(/\s*\(\s*/g, ' (').replace(/\s*\)/g, ')').replace(/\s+/g, ' ').trim();
+  return SALT_SYNONYMS[n] || n;
+}
+
+// Split at "+" (and at "," between two dosed ingredients), ignoring anything inside brackets
+// so "Meningococcal Vaccine (Group A, C, Y & W-135)" stays whole.
+function splitTopLevel(text) {
+  const parts = [];
+  let depth = 0, cur = '';
+  for (const c of text) {
+    if (c === '(') depth++;
+    if (c === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && (c === '+' || c === ',')) { parts.push({ text: cur, sep: c }); cur = ''; continue; }
+    cur += c;
+  }
+  parts.push({ text: cur, sep: null });
+  // Re-join pieces split at a comma unless both sides carry their own dose: "Rabies vaccine, Human (2.5IU)".
+  const out = [];
+  const hasDose = s => /\(\s*[\d.]+[^)]*\)\s*$|\(\s*na\s*\)\s*$/i.test(s);
+  parts.forEach((p, i) => {
+    const prev = parts[i - 1];
+    if (prev && prev.sep === ',' && !(hasDose(out[out.length - 1]) && hasDose(p.text))) out[out.length - 1] += ',' + p.text;
+    else out.push(p.text);
+  });
+  return out.map(s => s.trim()).filter(Boolean);
+}
+
+// "Amoxycillin (500mg) + Clavulanic Acid (125mg)" -> [{ name: "amoxicillin", amount: "500mg" }, ...].
+// The dose is the LAST bracket when it starts with a number ("Vitamin B6 (Pyridoxine) (10mg)").
+function parseSalt(salt) {
+  return splitTopLevel(String(salt || '')).map(part => {
+    const m = /\(([^()]*)\)\s*$/.exec(part);
+    let amount = '', name = part;
+    if (m && /^\s*(\d|\.\d|na\s*$)/i.test(m[1])) {
+      amount = m[1].replace(/\s+/g, '').toLowerCase();
+      if (amount === 'na') amount = '';
+      name = part.slice(0, m.index);
+    }
+    return { name: canonicalSalt(name), amount };
+  }).filter(p => p.name);
+}
+
+// Same ingredients + same amounts -> same key, whatever the order: "amoxicillin:500mg+clavulanic acid:125mg".
+function saltKey(itemOrSalt) {
+  const salt = typeof itemOrSalt === 'string' ? itemOrSalt : (itemOrSalt && itemOrSalt.salt);
+  return parseSalt(salt).map(p => p.name + ':' + p.amount).sort().join('+');
+}
+
+let saltOf = [];             // stock index -> { key, parts }
+let bySaltKey = new Map();   // saltKey -> [stock indexes]
+let byIngredient = new Map();// ingredient name -> [stock indexes]
+let saltNames = [];          // every distinct ingredient name (sorted)
+let saltPhon = [];           // phon() of each name, for fuzzy lookups
+
+function buildSaltIndex() {
+  const t0 = Date.now();
+  const cache = new Map();   // ~11k distinct salt strings for ~2 lakh items: parse each once
+  saltOf = new Array(db.stock.length);
+  bySaltKey = new Map();
+  byIngredient = new Map();
+  db.stock.forEach((item, i) => {
+    let info = cache.get(item.salt);
+    if (!info) {
+      const parts = parseSalt(item.salt);
+      info = { parts, key: parts.map(p => p.name + ':' + p.amount).sort().join('+') };
+      cache.set(item.salt, info);
+    }
+    saltOf[i] = info;
+    if (!info.key) return;
+    if (!bySaltKey.has(info.key)) bySaltKey.set(info.key, []);
+    bySaltKey.get(info.key).push(i);
+    for (const name of new Set(info.parts.map(p => p.name))) {
+      if (!byIngredient.has(name)) byIngredient.set(name, []);
+      byIngredient.get(name).push(i);
+    }
+  });
+  saltNames = [...byIngredient.keys()].sort();
+  saltPhon = saltNames.map(phon);
+  console.log(`[salt] ${bySaltKey.size} salt combinations, ${saltNames.length} ingredients, built in ${Date.now() - t0} ms`);
+}
+
+// Find the ingredient the shopkeeper meant: exact name, else the closest-sounding one (score >= 0.75).
+function resolveIngredient(q) {
+  const exact = canonicalSalt(q);
+  if (byIngredient.has(exact)) return exact;
+  const p = phon(exact);
+  let best = null, bestScore = 0.75;
+  saltPhon.forEach((sp, i) => {
+    const s = similarity(p, sp);
+    if (s > bestScore) { best = saltNames[i]; bestScore = s; }
+  });
+  return best;
+}
+
+// Price of one tablet/unit, so packs of different sizes can be compared fairly.
+const unitPrice = item => item.price / (item.packSize || 1);
+
+// Cheaper items with exactly the same salt (ingredients and amounts) and the same form, in stock.
+function substitutesFor(i, limit) {
+  const item = db.stock[i];
+  const info = saltOf[i];
+  if (!info || !info.key) return [];
+  return (bySaltKey.get(info.key) || [])
+    .filter(j => j !== i && db.stock[j].stock > 0 && db.stock[j].form === item.form)
+    .map(j => db.stock[j])
+    .sort((a, b) => unitPrice(a) - unitPrice(b))
+    .slice(0, limit)
+    .map(sub => {
+      const samePack = (sub.packSize || 1) === (item.packSize || 1);
+      return {
+        ...sub,
+        saltKey: info.key,
+        saves: samePack ? round2(item.price - sub.price) : round2(unitPrice(item) - unitPrice(sub)),
+        per: samePack ? 'pack' : 'tablet'
+      };
+    });
 }
 
 // Score every brand in the given buckets against the spoken phonetic key.
@@ -442,6 +582,60 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true, source: db.source, stockCount: db.stock.length });
   }
 
+  // GET /api/salts/names — every ingredient name (the browser caches it for the parser)
+  if (method === 'GET' && p === '/api/salts/names') {
+    return sendJson(res, 200, { names: saltNames });
+  }
+
+  // GET /api/salt?q=paracetamol&strength=650 — brands that contain this ingredient
+  if (method === 'GET' && p === '/api/salt') {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q) throw new HttpError(400, 'q is required');
+    const strength = (url.searchParams.get('strength') || '').replace(/[^\d.]/g, '');
+    const ingredient = resolveIngredient(q);
+    if (!ingredient) return sendJson(res, 200, { ingredient: null, strength, total: 0, plainTotal: 0, items: [] });
+    const doseOk = amount => !strength || amount === strength + 'mg' || amount.startsWith(strength + 'mg/');
+    const found = (byIngredient.get(ingredient) || []).filter(i =>
+      saltOf[i].parts.some(part => part.name === ingredient && doseOk(part.amount)));
+    // In stock first, then plain (single-ingredient) medicines before combinations, then cheapest.
+    found.sort((a, b) =>
+      (db.stock[b].stock > 0) - (db.stock[a].stock > 0) ||
+      (saltOf[a].parts.length === 1 ? 0 : 1) - (saltOf[b].parts.length === 1 ? 0 : 1) ||
+      db.stock[a].price - db.stock[b].price);
+    const items = found.slice(0, 10).map(i => ({ ...db.stock[i], saltKey: saltOf[i].key }));
+    const plainTotal = found.filter(i => saltOf[i].parts.length === 1).length;   // single-ingredient only
+    return sendJson(res, 200, { ingredient, strength, total: found.length, plainTotal, items });
+  }
+
+  // GET /api/substitutes/:id — same salt and dose, in stock, cheapest first (max 5)
+  if (method === 'GET' && p.startsWith('/api/substitutes/')) {
+    const id = decodeURIComponent(p.slice('/api/substitutes/'.length));
+    const item = byId.get(id);
+    if (!item) throw new HttpError(404, `medicine ${id} not found`);
+    const i = indexById.get(id);
+    return sendJson(res, 200, { id, saltKey: saltOf[i] ? saltOf[i].key : '', substitutes: substitutesFor(i, 5) });
+  }
+
+  // POST /api/check { ids } — the same ingredient in 2+ medicines of one bill (information only)
+  if (method === 'POST' && p === '/api/check') {
+    const body = await readJson(req);
+    if (!Array.isArray(body.ids)) throw new HttpError(400, 'ids must be an array');
+    if (body.ids.length > 100) throw new HttpError(400, 'at most 100 ids');
+    const seen = new Map();   // ingredient -> Map(id -> name)
+    for (const id of new Set(body.ids.map(String))) {
+      const item = byId.get(id);
+      if (!item) continue;
+      const info = saltOf[indexById.get(id)];
+      for (const name of new Set(info.parts.map(x => x.name))) {
+        if (!seen.has(name)) seen.set(name, new Map());
+        seen.get(name).set(id, item.name);
+      }
+    }
+    const warnings = [...seen].filter(([, items]) => items.size >= 2)
+      .map(([ingredient, items]) => ({ ingredient, ids: [...items.keys()], items: [...items.values()] }));
+    return sendJson(res, 200, { warnings });
+  }
+
   // POST /api/ai-parse — optional AI parsing, only when a key is configured
   if (method === 'POST' && p === '/api/ai-parse') {
     if (!process.env.GEMINI_API_KEY) throw new HttpError(501, 'key not set');
@@ -555,4 +749,7 @@ process.on('SIGINT', async () => {
   process.exit(0);
 });
 
-start();
+// Start only when run directly (node server.js); tests can require() the salt helpers.
+if (require.main === module) start();
+
+module.exports = { parseSalt, saltKey, canonicalSalt };
