@@ -54,7 +54,18 @@
       cheaperChipUnit: 'Same salt, {saves} cheaper per tablet: {name}',
       switchBtn: 'Switch', swapped: 'Switched to {name}, saves {saves}',
       noCheaper: 'No cheaper medicine with the same salt',
-      doseWarning: 'Caution: {salt} is in {n} medicines ({names})'
+      doseWarning: 'Caution: {salt} is in {n} medicines ({names})',
+      // Step 4.6 — customers, repeat orders, shop questions
+      customerLabel: 'Customer', customerPlaceholder: 'Name (optional)', clearCustomer: 'Remove customer name',
+      customerSet: 'Bill for {name}',
+      repeatSay: "{name}'s last bill: {list}. Total {total}. Confirm?",
+      repeatOut: 'Not enough stock: {names}.', noLastBill: 'No earlier bill found for {name}',
+      unitStrip1: 'strip', unitStripN: 'strips', unitTab1: 'tablet', unitTabN: 'tablets',
+      stockLeft: '{name}: {n} {unit} left', stockMany: 'Stock: {list}', onlyLeft: 'Only {n} {unit} left',
+      salesSay: "Today's sales {total}, {n} bills",
+      lowTitle: 'Low stock', lowSay: 'Low stock: {list}', lowNone: 'Nothing is running low',
+      expiryTitle: 'Expiring soon', expirySay: 'Expiring soon: {list}', expiryNone: 'Nothing expires in the next 90 days',
+      close: 'Close'
     },
     hinglish: {
       speechLang: 'Awaaz',
@@ -94,7 +105,17 @@
       cheaperChipUnit: 'Same salt, {saves}/goli sasta: {name}',
       switchBtn: 'Badlein', swapped: 'Badal diya: {name}, {saves} bachat',
       noCheaper: 'Isi salt ki koi sasti dawai nahi hai',
-      doseWarning: 'Dhyan dein: {salt} {n} dawaiyon mein hai ({names})'
+      doseWarning: 'Dhyan dein: {salt} {n} dawaiyon mein hai ({names})',
+      customerLabel: 'Customer', customerPlaceholder: 'Naam (zaroori nahi)', clearCustomer: 'Customer ka naam hatayein',
+      customerSet: '{name} ka bill',
+      repeatSay: '{name} ka pichla bill: {list}. Kul {total}. Confirm karein?',
+      repeatOut: '{names} ka stock kam hai.', noLastBill: '{name} ka koi pichla bill nahi mila',
+      unitStrip1: 'patta', unitStripN: 'patte', unitTab1: 'goli', unitTabN: 'goli',
+      stockLeft: '{name}: {n} {unit} bache hain', stockMany: 'Stock: {list}', onlyLeft: 'Sirf {n} {unit} bache hain',
+      salesSay: 'Aaj ki sale {total}, {n} bill',
+      lowTitle: 'Kam stock', lowSay: 'Kam stock: {list}', lowNone: 'Koi dawai kam nahi hai',
+      expiryTitle: 'Jaldi expire', expirySay: 'Jaldi expire: {list}', expiryNone: 'Koi dawai jaldi expire nahi ho rahi',
+      close: 'Band karein'
     },
     hi: {
       speechLang: 'आवाज़',
@@ -134,7 +155,17 @@
       cheaperChipUnit: 'वही सॉल्ट, {saves}/गोली सस्ता: {name}',
       switchBtn: 'बदलें', swapped: 'बदल दिया: {name}, {saves} बचत',
       noCheaper: 'इसी सॉल्ट की कोई सस्ती दवाई नहीं है',
-      doseWarning: 'ध्यान दें: {salt} {n} दवाइयों में है ({names})'
+      doseWarning: 'ध्यान दें: {salt} {n} दवाइयों में है ({names})',
+      customerLabel: 'ग्राहक', customerPlaceholder: 'नाम (ज़रूरी नहीं)', clearCustomer: 'ग्राहक का नाम हटाएँ',
+      customerSet: '{name} का बिल',
+      repeatSay: '{name} का पिछला बिल: {list}। कुल {total}। कन्फर्म करें?',
+      repeatOut: '{names} का स्टॉक कम है।', noLastBill: '{name} का कोई पिछला बिल नहीं मिला',
+      unitStrip1: 'पत्ता', unitStripN: 'पत्ते', unitTab1: 'गोली', unitTabN: 'गोली',
+      stockLeft: '{name}: {n} {unit} बचे हैं', stockMany: 'स्टॉक: {list}', onlyLeft: 'सिर्फ़ {n} {unit} बचे हैं',
+      salesSay: 'आज की बिक्री {total}, {n} बिल',
+      lowTitle: 'कम स्टॉक', lowSay: 'कम स्टॉक: {list}', lowNone: 'कोई दवाई कम नहीं है',
+      expiryTitle: 'जल्दी एक्सपायर', expirySay: 'जल्दी एक्सपायर: {list}', expiryNone: 'कोई दवाई जल्दी एक्सपायर नहीं हो रही',
+      close: 'बंद करें'
     }
   };
 

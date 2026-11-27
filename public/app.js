@@ -30,6 +30,8 @@
     listening: false,
     recognition: null,
     nextKey: 1,
+    customer: '',              // optional customer name for this bill ("Sharma ji")
+    info: null,                // answer panel for shop questions: { title, rows: [text] }
     warnings: [],              // double-dose warnings from /api/check
     spokenWarnings: new Set(), // ingredients already warned about out loud (once per bill)
     lastCheckKey: '',          // ids last sent to /api/check
@@ -201,6 +203,8 @@
     state.lines = [];
     state.questions = [];
     state.saved = null;
+    state.info = null;
+    setCustomer('');
     clearInsights();
     $('saved').hidden = true;
     billCard().hidden = false;
@@ -480,7 +484,7 @@
     if (!state.lines.length) { render(); return say(t('billEmpty')); }
     if (state.questions.length) { render(); return say(spokenPrompt(state.questions[0])); }
 
-    const body = { lines: state.lines.map(l => ({ id: l.item.id, qty: l.qty, unit: l.unit })) };
+    const body = { lines: state.lines.map(l => ({ id: l.item.id, qty: l.qty, unit: l.unit })), customer: state.customer };
     const res = await api('/api/bills', { method: 'POST', body });
 
     if (res.status === 201) {
@@ -508,7 +512,7 @@
   // Plain-text bill for WhatsApp.
   function whatsappText(bill) {
     const when = new Date(bill.time).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-    const rows = ['DawaBol', `Bill #${bill.billNo}`, when, ''];
+    const rows = ['DawaBol', `Bill #${bill.billNo}`, when].concat(bill.customer ? [bill.customer] : [], ['']);
     bill.lines.forEach(l => {
       rows.push(`${l.name} × ${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''} = ${money(l.amount)}`);
     });
@@ -547,25 +551,186 @@
     if (!text) return;
     showHeard(text);
     const cmd = P.detectCommand(text);
+    const repeatName = cmd ? null : P.detectRepeat(text);
+    const query = cmd || repeatName ? null : P.detectQuery(text);
 
-    // A new order after a saved bill starts a fresh bill.
-    if (state.saved && !cmd) resetBill();
+    // A new order after a saved bill starts a fresh bill (a question about the shop does not).
+    if (state.saved && !cmd && !query) resetBill();
 
-    // 1) A pending question gets the first chance.
+    // 1) A pending question gets the first chance (unless this is clearly a repeat or a shop question).
     const q = state.questions[0];
-    if (q && await answerQuestion(q, text)) return finishReply();
+    if (q && !repeatName && !query && await answerQuestion(q, text)) return finishReply();
 
-    // 2) Commands: haan / naya bill / last hatao.
+    // 2) Commands: haan / naya bill / last hatao / sasta wala.
     if (cmd) { await runCommand(cmd); return; }
 
-    // 3) A new order.
-    const segments = P.parse(text);
+    // 3) "Sharma ji wala pichla bill"
+    if (repeatName) return repeatOrder(repeatName);
+
+    // 4) "Dolo 650 kitna bacha hai", "aaj kitni sale hui" ...
+    if (query) return answerQuery(query);
+
+    // 5) A new order, maybe with a customer name: "Sharma ji ke liye Telma 40 ek patta".
+    state.info = null;
+    let orderText = text;
+    const customer = P.detectCustomer(text);
+    if (customer) {
+      setCustomer(customer.name);
+      orderText = customer.rest;
+      if (!P.parse(orderText).length) { render(); return say(t('customerSet', { name: customer.name })); }
+    }
+    const segments = P.parse(orderText);
     if (!segments.length) {
       // Not understood: repeat the pending question, or say so.
       return say(q ? spokenPrompt(q) : t('notUnderstood'));
     }
     await addSegments(segments);
     await finishReply();
+  }
+
+  /* ================================================================ *
+   * Customer name, repeat order, shop questions
+   * ================================================================ */
+
+  // Set (or clear) the customer name for this bill and show it in the box above the bill.
+  function setCustomer(name) {
+    state.customer = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    const input = $('customer-input');
+    if (input) input.value = state.customer;
+    const clearBtn = $('customer-clear');
+    if (clearBtn) clearBtn.hidden = !state.customer;
+  }
+
+  // Create the "Customer: [Sharma ji] ×" row at the top of the bill card (once).
+  function buildCustomerRow() {
+    if ($('customer-input')) return;
+    const row = el('div', 'customer-row');
+    const label = el('label', 'customer-label', t('customerLabel'));
+    label.setAttribute('for', 'customer-input');
+    label.dataset.i18n = 'customerLabel';
+    const input = el('input', 'customer-input');
+    input.id = 'customer-input';
+    input.type = 'text';
+    input.maxLength = 40;
+    input.autocomplete = 'off';
+    input.placeholder = t('customerPlaceholder');
+    input.dataset.i18nPlaceholder = 'customerPlaceholder';
+    input.addEventListener('input', () => {
+      state.customer = input.value.replace(/\s+/g, ' ').trim().slice(0, 40);
+      $('customer-clear').hidden = !state.customer;
+    });
+    const clearBtn = el('button', 'customer-clear', '×');
+    clearBtn.id = 'customer-clear';
+    clearBtn.type = 'button';
+    clearBtn.hidden = true;
+    clearBtn.setAttribute('aria-label', t('clearCustomer'));
+    clearBtn.dataset.i18nAria = 'clearCustomer';
+    clearBtn.addEventListener('click', () => { setCustomer(''); input.focus(); });
+    row.appendChild(label);
+    row.appendChild(input);
+    row.appendChild(clearBtn);
+    const card = billCard();
+    card.insertBefore(row, $('bill-empty'));
+  }
+
+  // Number words for speaking quantities: "ek patta", "do patte", "one strip".
+  const SPOKEN_NUMBERS = {
+    hinglish: ['', 'ek', 'do', 'teen', 'char', 'paanch', 'chhe', 'saat', 'aath', 'nau', 'das'],
+    hi: ['', 'एक', 'दो', 'तीन', 'चार', 'पाँच', 'छह', 'सात', 'आठ', 'नौ', 'दस']
+  };
+
+  // "strip"/"strips", "patta"/"patte", "पत्ता"/"पत्ते", "goli", or the pack word (bottle, tube).
+  function unitWord(item, unit, n) {
+    const many = n !== 1;
+    if (unit === 'tab') return t(many ? 'unitTabN' : 'unitTab1');
+    if (item.pack === 'strip') return t(many ? 'unitStripN' : 'unitStrip1');
+    const pack = item.pack || t('pack');
+    return UI.getLang() === 'en' && many ? pack + 's' : pack;
+  }
+
+  // "Telma 40 ek patta", "Ecosprin 75 do patte", "Dolo 650: 2 strips"
+  function qtyPhrase(item, qty, unit) {
+    const words = SPOKEN_NUMBERS[UI.getLang()];
+    const n = words && Number.isInteger(qty) && qty >= 1 && qty <= 10 ? words[qty] : formatQty(qty);
+    return `${n} ${unitWord(item, unit, qty)}`;
+  }
+
+  // Load a customer's last bill into the current bill.
+  async function repeatOrder(name) {
+    const res = await api('/api/customers/last?name=' + encodeURIComponent(name));
+    if (res.status === 404) return say(t('noLastBill', { name }));
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    const bill = res.data;
+    if (state.saved) resetBill();
+    setCustomer(bill.customer || name);
+    state.info = null;
+    const parts = [];
+    const missing = [];
+    for (const old of bill.lines) {
+      if (!old.item) { missing.push(old.name); continue; }          // no longer in the stock list
+      const line = addLine(old.item, old.qty, old.unit || 'pack');
+      parts.push(`${shortName(line.item)} ${qtyPhrase(line.item, old.qty, line.unit)}`);
+      if (packsNeeded(line) > line.item.stock) missing.push(shortName(line.item));
+    }
+    await refreshInsights();
+    render();
+    let text = t('repeatSay', { name: state.customer, list: parts.join(', '), total: money(billTotal()) });
+    if (missing.length) text += ' ' + t('repeatOut', { names: missing.join(', ') });
+    return say(text);
+  }
+
+  // Answer a question about the shop out loud (and on screen).
+  async function answerQuery(query) {
+    if (query.type === 'stock') {
+      const qs = 'q=' + encodeURIComponent(query.name) + '&strength=' + encodeURIComponent(query.strength || '');
+      const res = await api('/api/match?' + qs);
+      const results = res.status === 200 ? res.data.results || [] : [];
+      const d = P.decide(results, query);
+      const left = item => t('stockLeft', { name: shortName(item), n: formatQty(item.stock), unit: unitWord(item, 'pack', item.stock) });
+      if (d.status === 'ok') return showInfo(null, [], left(d.item));
+      if (d.status === 'notfound') return say(t('notFound', { name: query.name }));
+      const items = d.options.slice(0, 3);   // several close matches: give the stock of each
+      // Full names here: "Azithral 500 Tablet" and "Azithral 500mg Injection" share the short name.
+      return showInfo(null, [], t('stockMany', { list: items.map(i => `${displayName(i)} — ${formatQty(i.stock)}`).join(', ') }));
+    }
+    if (query.type === 'sales') {
+      const res = await api('/api/bills/today');
+      if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+      return showInfo(null, [], t('salesSay', { total: money(res.data.total), n: res.data.count }));
+    }
+    if (query.type === 'lowstock') {
+      const res = await api('/api/lowstock?limit=20');
+      const items = res.status === 200 ? res.data.items || [] : [];
+      if (!items.length) return showInfo(null, [], t('lowNone'));
+      const row = i => `${shortName(i)} — ${formatQty(i.stock)}`;
+      return showInfo(t('lowTitle'), items.map(row), t('lowSay', { list: items.slice(0, 5).map(row).join(', ') }));
+    }
+    if (query.type === 'expiry') {
+      const res = await api('/api/expiring?days=90&limit=20');
+      const items = res.status === 200 ? res.data.items || [] : [];
+      if (!items.length) return showInfo(null, [], t('expiryNone'));
+      const row = i => `${shortName(i)} — ${monthYear(i.expiry)}`;
+      return showInfo(t('expiryTitle'), items.map(row), t('expirySay', { list: items.slice(0, 5).map(row).join(', ') }));
+    }
+  }
+
+  // "2026-01" -> "Jan 2026" (Hindi month names when the UI is in Hindi).
+  function monthYear(expiry) {
+    const m = /^(\d{4})-(\d{1,2})/.exec(expiry || '');
+    if (!m) return expiry || '';
+    return new Date(+m[1], +m[2] - 1, 1).toLocaleDateString(UI.getLang() === 'hi' ? 'hi-IN' : 'en-IN', { month: 'short', year: 'numeric' });
+  }
+
+  // Speak an answer; a full list (if any) is shown in a panel above the bill.
+  function showInfo(title, rows, spoken) {
+    state.info = rows.length ? { title, rows } : null;
+    render();
+    say(spoken);
+  }
+
+  // Packs a line takes from stock (tablets are converted to packs).
+  function packsNeeded(line) {
+    return line.unit === 'tab' ? line.qty / (line.item.packSize || 1) : line.qty;
   }
 
   // A snapshot of the bill for tests and debugging.
@@ -582,7 +747,10 @@
       cheaper: state.lines.filter(l => l.subs && l.subs.length)
         .map(l => `${displayName(l.item)} -> ${displayName(l.subs[0])} saves ${money(l.subs[0].saves)}/${l.subs[0].per}`),
       warnings: state.warnings.map(warningText),
-      reply: $('reply').textContent
+      reply: $('reply').textContent,
+      customer: state.customer,
+      info: state.info,
+      outOfStock: state.lines.filter(l => packsNeeded(l) > l.item.stock).map(l => displayName(l.item))
     };
   }
 
@@ -627,7 +795,8 @@
     state.lines.forEach(line => {
       const item = line.item;
       const name = displayName(item);
-      const li = el('li', 'bill-line');
+      const short = packsNeeded(line) > item.stock;                 // not enough in stock for this line
+      const li = el('li', short ? 'bill-line line-out' : 'bill-line');
 
       const top = el('div', 'line-top');
       top.appendChild(el('span', 'line-name', name));
@@ -657,6 +826,10 @@
       li.appendChild(el('span', 'line-amount', money(lineAmount(line))));
       li.appendChild(remove);
       li.appendChild(meta);
+      if (short) {
+        li.appendChild(el('div', 'line-stock-note',
+          item.stock > 0 ? t('onlyLeft', { n: formatQty(item.stock), unit: unitWord(item, 'pack', item.stock) }) : t('outOfStock')));
+      }
 
       // "Same salt, ₹12 sasta: Paracip 650" + Badlein
       const sub = line.subs && line.subs[0];
@@ -692,6 +865,19 @@
   function renderQuestions() {
     const box = $('questions');
     clear(box);
+    if (state.info) {
+      const card = el('div', 'info-card');
+      const head = el('div', 'info-head');
+      head.appendChild(el('p', 'info-title', state.info.title));
+      const close = button('info-close', '×', () => { state.info = null; render(); });
+      close.setAttribute('aria-label', t('close'));
+      head.appendChild(close);
+      card.appendChild(head);
+      const list = el('ul', 'info-list');
+      state.info.rows.forEach(r => list.appendChild(el('li', '', r)));
+      card.appendChild(list);
+      box.appendChild(card);
+    }
     state.questions.forEach(q => {
       const card = el('div', 'question');
       card.appendChild(el('p', 'question-text', promptFor(q)));
@@ -897,7 +1083,7 @@
     res.data.bills.forEach(bill => {
       const li = el('li');
       const time = new Date(bill.time).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-      li.appendChild(el('div', 'item-name', `#${bill.billNo} · ${time}`));
+      li.appendChild(el('div', 'item-name', `#${bill.billNo} · ${time}${bill.customer ? ' · ' + bill.customer : ''}`));
       li.appendChild(el('div', 'item-meta', bill.lines.map(l =>
         `${l.name} × ${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''}`).join(', ')));
       li.appendChild(el('div', 'item-side', money(bill.total)));
@@ -979,6 +1165,7 @@
     setupMic();
     render();
     loadSaltNames();
+    buildCustomerRow();
 
     // Re-measure when the window size or fonts change (Mukta loads after first paint).
     window.addEventListener('resize', measureLayout);

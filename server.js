@@ -346,6 +346,30 @@ function resolveIngredient(q) {
 // Price of one tablet/unit, so packs of different sizes can be compared fairly.
 const unitPrice = item => item.price / (item.packSize || 1);
 
+/* ------------------------------------------------------------------ *
+ * 3c. Customers, low stock and expiry helpers
+ * ------------------------------------------------------------------ */
+
+// Phonetic key of a customer name without the polite "ji": "Sharma ji", "Sharmaji" -> "sarma".
+function customerKey(name) {
+  const n = String(name || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\bji\b/g, ' ')
+    .replace(/\s+/g, ' ').trim().replace(/^(.{3,})ji$/, '$1');
+  return phon(n);
+}
+
+// "2027-08" -> the last day of that month; "2027-08-15" -> that day. null if missing or unreadable.
+function expiryDate(expiry) {
+  const m = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(String(expiry || '').trim());
+  if (!m) return null;
+  return m[3] ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(+m[1], +m[2], 0);
+}
+
+// ?limit= as a number between 1 and 200.
+function clampLimit(value, fallback) {
+  const n = parseInt(value, 10);
+  return n > 0 ? Math.min(n, 200) : fallback;
+}
+
 // Cheaper items with exactly the same salt (ingredients and amounts) and the same form, in stock.
 function substitutesFor(i, limit) {
   const item = db.stock[i];
@@ -538,9 +562,12 @@ async function handleApi(req, res, url) {
       return { id: item.id, name: item.name, qty, unit, price: item.price, amount: round2(packs * item.price) };
     });
     const lastNo = db.bills.reduce((max, b) => Math.max(max, b.billNo || 0), 1000);
+    // Optional customer name ("Sharma ji"), trimmed to 40 characters.
+    const customer = typeof body.customer === 'string' ? body.customer.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
     const bill = {
       billNo: lastNo + 1,
       time: new Date().toISOString(),
+      customer,
       lines: billLines,
       total: round2(billLines.reduce((s, l) => s + l.amount, 0))
     };
@@ -554,6 +581,49 @@ async function handleApi(req, res, url) {
     const today = localDateKey(new Date());
     const bills = db.bills.filter(b => localDateKey(new Date(b.time)) === today).reverse();
     return sendJson(res, 200, { bills, total: round2(bills.reduce((s, b) => s + b.total, 0)), count: bills.length });
+  }
+
+  // GET /api/customers/last?name=Sharma ji — that customer's most recent bill, with today's stock
+  // for each line. "Sharma ji", "sharma" and "Sharmaji" all match (phonetic similarity >= 0.8).
+  if (method === 'GET' && p === '/api/customers/last') {
+    const key = customerKey(url.searchParams.get('name'));
+    if (!key) throw new HttpError(400, 'name is required');
+    for (let i = db.bills.length - 1; i >= 0; i--) {
+      const bill = db.bills[i];
+      const other = customerKey(bill.customer);
+      // Same first sound as well, so "Varma" does not get "Sharma"'s bill (they score exactly 0.8).
+      if (other && other[0] === key[0] && similarity(key, other) >= 0.8) {
+        return sendJson(res, 200, { ...bill, lines: bill.lines.map(l => ({ ...l, item: byId.get(l.id) || null })) });
+      }
+    }
+    throw new HttpError(404, 'no earlier bill for this customer');
+  }
+
+  // GET /api/lowstock?limit=10 — stock between 0 and 10, plus sold-out items that were sold before
+  if (method === 'GET' && p === '/api/lowstock') {
+    const limit = clampLimit(url.searchParams.get('limit'), 10);
+    const sold = new Set();
+    db.bills.forEach(b => b.lines.forEach(l => sold.add(l.id)));
+    const items = db.stock
+      .filter(item => (item.stock > 0 && item.stock < 10) || (item.stock <= 0 && sold.has(item.id)))
+      .sort((a, b) => a.stock - b.stock);
+    return sendJson(res, 200, { total: items.length, items: items.slice(0, limit) });
+  }
+
+  // GET /api/expiring?days=90&limit=10 — expiry within N days (already expired included), soonest first
+  if (method === 'GET' && p === '/api/expiring') {
+    const limit = clampLimit(url.searchParams.get('limit'), 10);
+    const days = Number(url.searchParams.get('days')) > 0 ? Number(url.searchParams.get('days')) : 90;
+    const now = Date.now();
+    const items = [];
+    for (const item of db.stock) {
+      const end = expiryDate(item.expiry);
+      if (!end) continue;                                  // no expiry recorded
+      const left = Math.floor((end - now) / 86400000);
+      if (left <= days) items.push({ ...item, daysLeft: left });
+    }
+    items.sort((a, b) => a.daysLeft - b.daysLeft);
+    return sendJson(res, 200, { days, total: items.length, items: items.slice(0, limit) });
   }
 
   // GET/POST /api/aliases — teach "what the shopkeeper says" -> medicine id
@@ -752,4 +822,4 @@ process.on('SIGINT', async () => {
 // Start only when run directly (node server.js); tests can require() the salt helpers.
 if (require.main === module) start();
 
-module.exports = { parseSalt, saltKey, canonicalSalt };
+module.exports = { parseSalt, saltKey, canonicalSalt, customerKey, similarity };

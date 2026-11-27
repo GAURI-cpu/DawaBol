@@ -123,6 +123,11 @@ test('small quantity words stay quantities', () => {
   seg(P.parse('telma chalis teen patte')[0], { spokenName: 'telma', strength: '40', qty: 3 });
   seg(P.parse('dolo 650 paanch sau goli')[0], { strength: '650', qty: 500, unit: 'tab' });
 });
+test('a bigger number word before a unit is the quantity: "augmentin 625 sattar patte" -> 70', () => {
+  seg(P.parse('augmentin 625 sattar patte')[0], { spokenName: 'augmentin', strength: '625', qty: 70, unit: 'pack', qtyMissing: false });
+  seg(P.parse('dolo 650 chalis goli')[0], { strength: '650', qty: 40, unit: 'tab' });
+  seg(P.parse('dolo 650 do patta')[0], { strength: '650', qty: 2 });
+});
 test('"saath" alone still splits: "dolo 650 saath mein pan d"', () => eq(P.parse('dolo 650 saath pan d').length, 2, 'segments'));
 test('readNumber("pachchees") -> 25, readNumber("ek sau") -> 100, readNumber("aadha") -> 0.5', () => {
   eq(P.readNumber('pachchees'), 25); eq(P.readNumber('ek sau'), 100); eq(P.readNumber('aadha'), 0.5);
@@ -131,6 +136,62 @@ test('pickOption("paanch sau") -> Azithral 500', () => {
   const opts = [{ id: 'A', name: 'Azithral 250 Tablet', brand: 'Azithral', strength: '250' },
     { id: 'B', name: 'Azithral 500 Tablet', brand: 'Azithral', strength: '500' }];
   eq(P.pickOption('paanch sau', opts).id, 'B');
+});
+
+/* ---------- customers, repeat orders, shop questions ---------- */
+test('detectCustomer("Sharma ji ke liye Telma 40 ek patta") -> Sharma ji + rest', () =>
+  eq(P.detectCustomer('Sharma ji ke liye Telma 40 ek patta'), { name: 'Sharma ji', rest: 'Telma 40 ek patta' }));
+test('detectCustomer: other forms', () => {
+  eq(P.detectCustomer('Telma 40 ek patta, Sharma ji ke liye'), { name: 'Sharma ji', rest: 'Telma 40 ek patta' });
+  eq(P.detectCustomer('customer Sharma ji Telma 40'), { name: 'Sharma ji', rest: 'Telma 40' });
+  eq(P.detectCustomer('Sharma ji ka bill'), { name: 'Sharma ji', rest: '' });
+  eq(P.detectCustomer('Sharmaji ke liye dolo 650').name, 'Sharma ji', 'Sharmaji');
+  eq(P.detectCustomer('शर्मा जी के लिए टेल्मा 40 एक पत्ता'), { name: 'Sharma ji', rest: 'telma 40 ek patta' });
+});
+test('detectCustomer: no name in an order or "for fever"', () => {
+  eq(P.detectCustomer('Dolo 650 do patta'), null);
+  eq(P.detectCustomer('bukhar ke liye dolo 650'), null);
+  eq(P.detectCustomer('sar dard ke liye combiflam'), null);
+  eq(P.detectCustomer('Dolo 650 ke liye'), null);
+});
+test('detectRepeat("Sharma ji wala pichla bill") -> "Sharma ji"', () => eq(P.detectRepeat('Sharma ji wala pichla bill'), 'Sharma ji'));
+test('detectRepeat: other forms', () => {
+  eq(P.detectRepeat('Sharma ji ka last bill'), 'Sharma ji');
+  eq(P.detectRepeat('Sharma ji ki dawai repeat karo'), 'Sharma ji');
+  eq(P.detectRepeat('repeat Sharma ji'), 'Sharma ji');
+  eq(P.detectRepeat('शर्मा जी का पिछला बिल'), 'Sharma ji');
+});
+test('detectRepeat: not a repeat', () => {
+  eq(P.detectRepeat('last item hatao'), null);
+  eq(P.detectRepeat('pichla hatao'), null);
+  eq(P.detectRepeat('Dolo 650 do patta'), null);
+});
+test('detectQuery("Dolo 650 kitna bacha hai") -> stock, dolo, 650', () =>
+  eq(P.detectQuery('Dolo 650 kitna bacha hai'), { type: 'stock', name: 'dolo', strength: '650' }));
+test('detectQuery: other stock forms', () => {
+  eq(P.detectQuery('Dolo 650 kitne patte hain'), { type: 'stock', name: 'dolo', strength: '650' });
+  eq(P.detectQuery('how many Dolo 650'), { type: 'stock', name: 'dolo', strength: '650' });
+  eq(P.detectQuery('Dolo 650 stock'), { type: 'stock', name: 'dolo', strength: '650' });
+  eq(P.detectQuery('डोलो 650 कितना बचा है'), { type: 'stock', name: 'dolo', strength: '650' });
+});
+test('detectQuery("aaj kitni sale hui") -> sales', () => {
+  eq(P.detectQuery('aaj kitni sale hui'), { type: 'sales' });
+  eq(P.detectQuery('aaj ki sale'), { type: 'sales' });
+  eq(P.detectQuery('today sales'), { type: 'sales' });
+});
+test('detectQuery("kya khatam ho raha hai") -> lowstock', () => {
+  eq(P.detectQuery('kya khatam ho raha hai'), { type: 'lowstock' });
+  eq(P.detectQuery('kaunsi dawai kam hai'), { type: 'lowstock' });
+  eq(P.detectQuery('low stock'), { type: 'lowstock' });
+});
+test('detectQuery: expiry', () => {
+  eq(P.detectQuery('kya expire ho raha hai'), { type: 'expiry' });
+  eq(P.detectQuery('expiry'), { type: 'expiry' });
+});
+test('detectQuery("Dolo 650 do patta") -> null (an order, not a query)', () => {
+  eq(P.detectQuery('Dolo 650 do patta'), null);
+  eq(P.detectQuery('Pan D ek strip'), null);
+  eq(P.detectQuery('haan'), null);
 });
 
 /* ---------- detectCommand ---------- */

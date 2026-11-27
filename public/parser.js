@@ -253,7 +253,8 @@
         const prev = out[out.length - 1];
         const afterName = !!prev && /^[a-z]/.test(prev) && isNameWord(prev) && NUMBER_VALUES[prev] === undefined;
         const beforeUnit = words[phrase.end] in UNIT_WORDS;
-        convert = afterName && !beforeUnit && (phrase.value >= 20 || !(w in NUMBER_WORDS));
+        convert = (afterName && !beforeUnit && (phrase.value >= 20 || !(w in NUMBER_WORDS))) ||
+          (beforeUnit && !(w in NUMBER_WORDS));   // "sattar patte" -> "70 patte" (a quantity)
       }
       if (convert) out.push(String(phrase.value));
       else out.push.apply(out, words.slice(i, phrase.end));
@@ -469,6 +470,152 @@
    * ---------------------------------------------------------------- */
 
   /* ---------------------------------------------------------------- *
+   * Customers, repeat orders and shop questions
+   * ---------------------------------------------------------------- */
+
+  // Words that can never be part of a customer's name: ailments ("bukhar ke liye" = for fever),
+  // order words and question words.
+  const NOT_A_NAME = new Set([
+    'bukhar', 'bukhaar', 'dard', 'sar', 'sir', 'pet', 'khansi', 'khasi', 'sardi', 'jukam', 'zukam', 'ulti', 'dast',
+    'acidity', 'gas', 'bp', 'sugar', 'allergy', 'infection', 'fever', 'cold', 'cough', 'pain', 'headache',
+    'bachcha', 'bachche', 'baccha', 'bacche', 'baby', 'customer', 'grahak', 'bill', 'bil', 'dawai', 'dawa', 'order',
+    'pichla', 'pichhla', 'pichli', 'last', 'previous', 'repeat', 'dobara', 'wahi', 'wala', 'wali', 'wale',
+    'aaj', 'aj', 'kya', 'kaun', 'kaunsi', 'konsi', 'kaunsa', 'kitna', 'kitni', 'kitne', 'mera', 'meri', 'mere',
+    'iske', 'uske', 'inke', 'unke', 'ye', 'yeh', 'woh', 'vo', 'ji', 'liye', 'lie', 'ka', 'ki', 'ke', 'for'
+  ]);
+
+  // True for a word that could be (part of) a person's name.
+  function isNameCandidate(w) {
+    return /^[a-z][a-z.']*$/.test(w) && !NOT_A_NAME.has(w) && NUMBER_VALUES[w] === undefined &&
+      !(w in UNIT_WORDS) && !FILLER_WORDS.has(w) && !SPLIT_WORDS.has(w) && !(w in ORDINALS);
+  }
+
+  // "sharma ji" -> "Sharma ji", "ramesh" -> "Ramesh"
+  function titleName(words) {
+    return words.map(w => (w === 'ji' ? 'ji' : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  }
+
+  // Words of a text in two forms: as said (for the rest of the order) and cleaned (for matching).
+  function wordForms(text) {
+    let t = String(text == null ? '' : text);
+    if (hasDevanagari(t)) t = transliterate(t);
+    const raw = t.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    const clean = raw.map(w => w.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    return { raw, clean };
+  }
+
+  // Read a name that ends just before position `end` (optionally followed by "ji").
+  // Returns { words, start } or null. A second name word is only taken at the very start
+  // ("Ramesh Sharma ji ke liye ..."), so "dolo sharma ji ke liye" gives just "Sharma ji".
+  // "Sharmaji" (one word) is understood as "Sharma ji".
+  function nameBefore(clean, end, from) {
+    let i = end;
+    let ji = false;
+    if (clean[i - 1] === 'ji') { ji = true; i--; }
+    const last = clean[i - 1];
+    if (!last) return null;
+    if (!ji && /^(.{3,})ji$/.test(last) && isNameCandidate(last.slice(0, -2))) {
+      return { words: [last.slice(0, -2), 'ji'], start: i - 1 };
+    }
+    if (!isNameCandidate(last)) return null;
+    const words = [last];
+    let start = i - 1;
+    if (ji && start - 1 === (from || 0) && isNameCandidate(clean[start - 1])) { words.unshift(clean[start - 1]); start--; }
+    if (ji) words.push('ji');
+    return { words, start };
+  }
+
+  // Find a customer name in an order. Understands:
+  //   "Sharma ji ke liye Telma 40 ek patta", "Telma 40 ek patta Sharma ke liye",
+  //   "customer Sharma ji ...", "Sharma ji ka bill ...".
+  // Returns { name: "Sharma ji", rest: "Telma 40 ek patta" } or null.
+  function detectCustomer(text) {
+    const { raw, clean } = wordForms(text);
+    let found = null;   // { name words, from, to } — the words to cut out of the order
+
+    for (let k = 0; k < clean.length && !found; k++) {
+      // "... ke liye" / "... ki liye"
+      if ((clean[k] === 'ke' || clean[k] === 'ki') && (clean[k + 1] === 'liye' || clean[k + 1] === 'lie')) {
+        const n = nameBefore(clean, k);
+        if (n) found = { words: n.words, from: n.start, to: k + 2 };
+      }
+      // "... ka bill" (but not "ka pichla/last bill", that is a repeat)
+      if ((clean[k] === 'ka' || clean[k] === 'ki' || clean[k] === 'ke') && (clean[k + 1] === 'bill' || clean[k + 1] === 'bil')) {
+        const n = nameBefore(clean, k);
+        if (n) found = { words: n.words, from: n.start, to: k + 2 };
+      }
+      // "customer Sharma ji" / "grahak Sharma"
+      if ((clean[k] === 'customer' || clean[k] === 'grahak') && isNameCandidate(clean[k + 1] || '')) {
+        const words = [clean[k + 1]];
+        let to = k + 2;
+        if (clean[to] !== 'ji' && clean[to + 1] === 'ji' && isNameCandidate(clean[to] || '')) { words.push(clean[to]); to++; }
+        if (clean[to] === 'ji') { words.push('ji'); to++; }
+        found = { words, from: k, to };
+      }
+    }
+    if (!found) return null;
+    const rest = raw.filter((w, i) => i < found.from || i >= found.to).join(' ')
+      .replace(/^[\s,;.]+|[\s,;.]+$/g, '').replace(/\s+([,;.])/g, '$1');
+    return { name: titleName(found.words), rest };
+  }
+
+  // "Sharma ji wala pichla bill", "Sharma ji ka last bill", "Sharma ji ki dawai repeat karo",
+  // "repeat Sharma ji" -> "Sharma ji". Returns the name, or null when it is not a repeat request.
+  function detectRepeat(text) {
+    const { clean } = wordForms(text);
+    const has = words => clean.some(w => words.includes(w));
+    if (!has(['pichla', 'pichhla', 'pichli', 'pichhli', 'last', 'previous', 'repeat', 'dobara', 'wahi'])) return null;
+    if (!has(['bill', 'bil', 'dawai', 'dawa', 'dawaiyan', 'order', 'repeat', 'parchi'])) return null;   // बिल -> "bil"
+
+    // "repeat Sharma ji ..."
+    if (clean[0] === 'repeat' && isNameCandidate(clean[1] || '')) {
+      const words = [clean[1]];
+      if (clean[2] === 'ji') words.push('ji');
+      else if (/^(.{3,})ji$/.test(clean[1])) return titleName([clean[1].slice(0, -2), 'ji']);
+      return titleName(words);
+    }
+    // "<name> [ji] wala/ka/ki/ke ..."
+    const k = clean.findIndex(w => ['wala', 'wali', 'wale', 'ka', 'ki', 'ke'].includes(w));
+    if (k > 0 && k <= 3) {
+      const n = nameBefore(clean, k, 0);
+      if (n && n.start === 0) return titleName(n.words);
+    }
+    return null;
+  }
+
+  // Questions about the shop, answered aloud instead of being added to the bill:
+  //   { type: "stock", name, strength }  "Dolo 650 kitna bacha hai", "how many Dolo 650", "Dolo 650 stock"
+  //   { type: "sales" }                  "aaj kitni sale hui", "today sales"
+  //   { type: "lowstock" }               "kya khatam ho raha hai", "kaunsi dawai kam hai", "low stock"
+  //   { type: "expiry" }                 "kya expire ho raha hai", "expiry"
+  // Returns null for an ordinary order ("Dolo 650 do patta").
+  function detectQuery(text) {
+    const t = ' ' + normalize(text).replace(/[,.;]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+    const has = re => re.test(t);
+    if (t.trim() === '') return null;
+
+    if (has(/ (expire|expires|expiring|expiry|ekspayar|ekspayari|ekspaiyar) /)) return { type: 'expiry' };
+    if (has(/ (sale|sales|sel|bikri|bikree|kamai|collection|galla) /) &&
+        has(/ (aaj|aj|today|kitni|kitna|kitne|how|total|ki|hui|ka) /)) return { type: 'sales' };
+    if (has(/ low stock /) || has(/ stock (kam|khatam) /) ||
+        (has(/ khatam /) && has(/ (kya|kaun|kaunsi|konsi|kaunsa|raha|rahi|rahe|hone) /)) ||
+        (has(/ kam /) && has(/ (kaunsi|konsi|kaun|kya|kaunsa) /) && has(/ (dawai|dawa|dawaiyan|medicine|medicines|cheez|stock|hai) /))) {
+      return { type: 'lowstock' };
+    }
+
+    // Stock of one medicine: a question word plus a medicine name.
+    if (has(/ (kitna|kitne|kitni|bacha|bache|bachi|stock|available|left) /) || has(/ how (many|much) /)) {
+      const words = t.trim().split(' ').filter(w =>
+        !['kitna', 'kitne', 'kitni', 'bacha', 'bache', 'bachi', 'stock', 'available', 'left', 'how', 'many', 'much',
+          'hai', 'hain', 'he', 'h', 'ho', 'kya', 'mein', 'me', 'is', 'are', 'there', 'do', 'we', 'have', 'in', 'of'].includes(w) &&
+        !(w in UNIT_WORDS));   // "kitne patte hain": "patte" is part of the question, so 650 stays the strength
+      const seg = readSegment(words);
+      if (seg.spokenName) return { type: 'stock', name: seg.spokenName, strength: seg.strength };
+    }
+    return null;
+  }
+
+  /* ---------------------------------------------------------------- *
    * Salt names (ingredients) — "parasitamol 650" means the salt, not a brand
    * ---------------------------------------------------------------- */
 
@@ -551,5 +698,5 @@
   }
 
   return { normalize, split, readSegment, parse, detectCommand, decide, pickOption, readNumber, transliterate,
-    phon, similarity, matchSaltName, isSaltName };
+    phon, similarity, matchSaltName, isSaltName, detectCustomer, detectRepeat, detectQuery };
 });
