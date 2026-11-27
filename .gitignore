@@ -2,4 +2,5 @@ node_modules/
 .env
 data/medicines.csv
 data/catalogue.json
+data/stock.seed.json
 data/db.json
