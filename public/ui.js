@@ -18,7 +18,8 @@
       speechLang: 'Speech',
       tabBill: 'Bill', tabStock: 'Stock', tabToday: 'Today',
       youSaid: 'You said', heardEmpty: '…',
-      billTitle: 'Bill', emptyBill: 'Hold the mic and say your order',
+      billTitle: 'Bill', emptyBill: 'Hold the mic and say your order', emptyExample: 'e.g. Dolo 650 do patta, Pan-D ek strip',
+      shopChip: 'Add shop details',
       total: 'Total', confirm: 'Confirm bill', cancel: 'Cancel',
       savedTitle: 'Bill saved', billNo: 'Bill no.', whatsapp: 'Share on WhatsApp', newBill: 'New bill',
       typeLabel: 'Type your order', typePlaceholder: 'Or type: Dolo 650 do patta', add: 'Add',
@@ -107,7 +108,8 @@
       speechLang: 'Awaaz',
       tabBill: 'Bill', tabStock: 'Stock', tabToday: 'Aaj',
       youSaid: 'Aapne kaha', heardEmpty: '…',
-      billTitle: 'Bill', emptyBill: 'Mic dabakar order boliye',
+      billTitle: 'Bill', emptyBill: 'Mic dabakar order boliye', emptyExample: 'jaise: Dolo 650 do patta, Pan-D ek strip',
+      shopChip: 'Dukaan ki details jodein',
       total: 'Kul', confirm: 'Bill confirm karein', cancel: 'Radd karein',
       savedTitle: 'Bill save ho gaya', billNo: 'Bill no.', whatsapp: 'WhatsApp par bhejein', newBill: 'Naya bill',
       typeLabel: 'Order type karein', typePlaceholder: 'Ya type karein: Dolo 650 do patta', add: 'Jodein',
@@ -191,7 +193,8 @@
       speechLang: 'आवाज़',
       tabBill: 'बिल', tabStock: 'स्टॉक', tabToday: 'आज',
       youSaid: 'आपने कहा', heardEmpty: '…',
-      billTitle: 'बिल', emptyBill: 'माइक दबाकर ऑर्डर बोलिए',
+      billTitle: 'बिल', emptyBill: 'माइक दबाकर ऑर्डर बोलिए', emptyExample: 'जैसे: Dolo 650 दो पत्ता, Pan-D एक स्ट्रिप',
+      shopChip: 'दुकान की जानकारी जोड़ें',
       total: 'कुल', confirm: 'बिल कन्फर्म करें', cancel: 'रद्द करें',
       savedTitle: 'बिल सेव हो गया', billNo: 'बिल नं.', whatsapp: 'WhatsApp पर भेजें', newBill: 'नया बिल',
       typeLabel: 'ऑर्डर टाइप करें', typePlaceholder: 'या टाइप करें: Dolo 650 do patta', add: 'जोड़ें',
@@ -344,7 +347,12 @@
         else tab.removeAttribute('aria-current');
       }
     });
-    window.scrollTo(0, 0);
+    // The page never scrolls (app shell): start the new tab at the top of the main area instead.
+    const main = document.getElementById('main');
+    if (main) main.scrollTop = 0;
+    // The shell knows the open tab (the mic is shown on the Bill tab only).
+    const shell = document.getElementById('app-shell');
+    if (shell && shell.dataset) shell.dataset.view = name;
     document.dispatchEvent(new CustomEvent('dawa:view', { detail: { view: name } }));
   }
 

@@ -1,0 +1,11 @@
+# Keep the build context like a fresh GitHub clone: no local big data files, no secrets.
+.git
+node_modules
+.env
+data/medicines.csv
+data/catalogue.json
+data/stock.seed.json
+data/db.json
+data/*.tmp
+tests/
+*.log

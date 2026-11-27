@@ -4,8 +4,9 @@
  * Node built-ins only (http, fs, path, url, zlib). No npm packages, no .env, no secret keys.
  * Run:  node server.js          (port = process.env.PORT or 3000)
  *
- * Everything (stock, bills, aliases) lives in memory and is saved to data/db.json.
- * Saves go to data/db.json.tmp first and are then renamed over db.json, so a crash
+ * Everything (stock, bills, aliases) lives in memory and is saved to db.json in DB_DIR
+ * (env var; default ./data — Docker uses /app/storage, a volume). Medicine source files are
+ * always read from ./data. Saves go to db.json.tmp first and are then renamed over db.json, so a crash
  * mid-write never leaves a half-written database.
  */
 const http = require('http');
@@ -19,7 +20,11 @@ const ROOT = __dirname;
 // DAWABOL_DATA_DIR lets tests run the server on a throw-away copy of the data.
 const DATA_DIR = process.env.DAWABOL_DATA_DIR ? path.resolve(process.env.DAWABOL_DATA_DIR) : path.join(ROOT, 'data');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const DB_PATH = path.join(DATA_DIR, 'db.json');
+// Where db.json (and db.json.tmp) live: DB_DIR if set, otherwise the data folder above.
+// (Tests set only DAWABOL_DATA_DIR, so their database stays in their throw-away folder.)
+const DB_DIR = process.env.DB_DIR ? path.resolve(process.env.DB_DIR) : DATA_DIR;
+fs.mkdirSync(DB_DIR, { recursive: true });   // create it if missing (e.g. a fresh Docker volume)
+const DB_PATH = path.join(DB_DIR, 'db.json');
 const DB_TMP = DB_PATH + '.tmp';
 const MAX_BODY = 100 * 1024;          // 100 KB request body limit
 const DEFAULT_STOCK = 50;             // starting stock when building from the catalogue
@@ -1229,14 +1234,15 @@ function start() {
   const saved = loadDb();
   if (saved) {
     db = saved;
-    console.log(`[db] loaded data/db.json (source: ${db.source}): ${db.stock.length} medicines, ${db.bills.length} bills`);
+    console.log(`[db] loaded ${DB_PATH} (source: ${db.source}): ${db.stock.length} medicines, ${db.bills.length} bills`);
   } else {
     db = freshDb();
-    console.log(`[db] created data/db.json from ${db.source}: ${db.stock.length} medicines`);
+    console.log(`[db] created ${DB_PATH} from ${db.source}: ${db.stock.length} medicines`);
     saveNow();
   }
   buildIndex();
-  server.listen(PORT, () => {
+  // 0.0.0.0 so the app is reachable from outside a Docker container.
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`DawaBol running on http://localhost:${PORT} (ready in ${Date.now() - t0} ms)`);
   });
 }
