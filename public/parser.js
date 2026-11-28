@@ -60,7 +60,7 @@
 
   // Voice commands. Single words only count when they are the whole utterance.
   const COMMANDS = [
-    ['removeLast', ['last item hatao', 'last hatao', 'pichla hatao', 'pichhla hatao', 'remove last', 'undo', 'galat hai']],
+    ['removeLast', ['last item hatao', 'last hatao', 'pichla hatao', 'pichhla hatao', 'remove last', 'undo', 'galat hai', 'galat', 'galat ho gaya']],
     ['cancel', ['cancel', 'radd', 'rad karo', 'clear', 'sab hatao', 'naya bill', 'new bill']],
     // "sasta wala" -> swap the last line to the cheapest medicine with the same salt
     // "print karo" -> print the saved bill and dosage slip
@@ -77,6 +77,41 @@
     doosra: 1, dusra: 1, doosre: 1, dusre: 1, second: 1,
     teesra: 2, tisra: 2, teesre: 2, tisre: 2, third: 2
   };
+
+  // Pharma companies chemists name at the counter ("Cipla wala", "Sun Pharma ka", "Mankind ki dawai").
+  // name: shown and spoken. maker: how the catalogue's manufacturer name starts (the server filters on it).
+  // say: spoken forms; they are compared by sound, so "sipla", "seepla", "sipala" all mean Cipla.
+  const COMPANIES = [
+    ['Cipla', 'cipla', ['cipla']],
+    ['Sun Pharma', 'sun pharma', ['sun pharma', 'sun']],
+    ['Mankind', 'mankind', ['mankind']],
+    ['Alkem', 'alkem', ['alkem']],
+    ['Lupin', 'lupin', ['lupin']],
+    ['Zydus', 'zydus', ['zydus']],
+    ['Intas', 'intas', ['intas']],
+    ['Torrent', 'torrent', ['torrent']],
+    ['Abbott', 'abbott', ['abbott']],
+    ['Glenmark', 'glenmark', ['glenmark']],
+    ["Dr Reddy's", 'dr reddy', ['dr reddy', 'dr reddys', 'doctor reddy', 'doctor reddys']],
+    ['Micro Labs', 'micro labs', ['micro labs']],
+    ['Macleods', 'macleods', ['macleods']],
+    ['Emcure', 'emcure', ['emcure']],
+    ['Alembic', 'alembic', ['alembic']],
+    ['Ipca', 'ipca', ['ipca']],
+    ['Wockhardt', 'wockhardt', ['wockhardt']],
+    ['Ajanta', 'ajanta', ['ajanta']],
+    ['Aristo', 'aristo', ['aristo']],
+    ['Leeford', 'leeford', ['leeford']],
+    ['Cadila', 'cadila', ['cadila']],
+    ['Pfizer', 'pfizer', ['pfizer']],
+    ['GSK', 'glaxo', ['gsk', 'glaxo']],
+    ['Sanofi', 'sanofi', ['sanofi']],
+    ['Novartis', 'novartis', ['novartis']],
+    ['Himalaya', 'himalaya', ['himalaya']]
+  ].map(([name, maker, say]) => ({ name, maker, keys: say.map(x => ({ key: phon(x), words: x.split(' ').length })) }));
+
+  // Hindi endings that speech recognition glues onto a company name: "siplawala", "ciplaka", "sunwali".
+  const GLUED_SUFFIX_RE = /^([a-z]{3,}?)(waala|waali|waale|wala|wali|wale|vala|vali|vale|ka|ki|ke)$/;
 
   // Every number word that can be part of a spoken number like "six fifty" or "chhe sau pachaas".
   // Several spellings per word: what people type, and what Devanagari becomes after
@@ -95,6 +130,9 @@
     saath: 60, sath: 60, sattar: 70, assi: 80, nabbe: 90, nabe: 90,
     sau: 100, hazaar: 1000, hazar: 1000
   });
+  // Hindi words for small quantities ("ek patta", "do goli").
+  const HINDI_QTY_WORDS = new Set(['ek', 'do', 'teen', 'tin', 'char', 'chaar', 'paanch', 'panch', 'chhe', 'chah', 'chhah', 'chhai',
+    'saat', 'sat', 'aath', 'ath', 'nau', 'das']);
   // "aadha" (0.5) is only ever a quantity, never part of a bigger number.
   delete NUMBER_VALUES.aadha; delete NUMBER_VALUES.adha; delete NUMBER_VALUES.half;
 
@@ -200,7 +238,21 @@
     t = t.replace(/\.(?!\d)|(?<!\d)\./g, ' . ');              // a full stop, but not 0.5
     t = t.replace(/([,;])/g, ' $1 ');
     t = t.replace(/\s+/g, ' ').trim();
-    return numbersToDigits(t.split(' ')).join(' ');           // "six fifty" -> 650
+    return numbersToDigits(splitGluedSuffixes(t.split(' '))).join(' ');   // "six fifty" -> 650
+  }
+
+  // "siplawala" -> "sipla wala", "ciplaka" -> "cipla ka", "sunwali" -> "sun wali".
+  // Only when what is left before the ending sounds (almost exactly) like a known company, so
+  // medicine names that happen to end in "ka" / "ki" / "ke" ("Intalka") are not cut.
+  function splitGluedSuffixes(words) {
+    const out = [];
+    for (const w of words) {
+      const m = GLUED_SUFFIX_RE.exec(w);
+      const c = m && companyByKey(phon(m[1]));
+      if (c && c.score >= 0.85) out.push(m[1], m[2]);
+      else out.push(w);
+    }
+    return out;
   }
 
   /* ---------------------------------------------------------------- *
@@ -222,6 +274,9 @@
       const v = NUMBER_VALUES[w];
       if (v === undefined) break;
       if (used > 0 && v < 20 && words[i + 1] in UNIT_WORDS) break;  // "do" in "... do patta" is the quantity
+      // "Susten do sau ek", "Diocef do sau pachaas ek": a Hindi quantity word after a number, at the end
+      // of the order, is the quantity (200 / 250, qty 1). English "twenty one" stays 21.
+      if (used > 0 && HINDI_QTY_WORDS.has(w) && (i + 1 >= words.length || /^[,.;]$/.test(words[i + 1]))) break;
       if (used === 0 && (w === 'saath' || w === 'sath')) break;    // alone, saath/साथ means "with"
       if (v === 100) { current = (current || 1) * 100; lastWasMultiplier = true; }
       else if (v === 1000) { total += (current || 1) * 1000; current = 0; lastWasMultiplier = true; }
@@ -256,7 +311,10 @@
         const prev = out[out.length - 1];
         const afterName = !!prev && /^[a-z]/.test(prev) && isNameWord(prev) && NUMBER_VALUES[prev] === undefined;
         const beforeUnit = words[phrase.end] in UNIT_WORDS;
-        convert = (afterName && !beforeUnit && (phrase.value >= 20 || !(w in NUMBER_WORDS))) ||
+        // "Glimispica M do ek patta": after a name, the first of two small numbers is the strength.
+        const nextIsQty = words[phrase.end] in NUMBER_WORDS &&
+          (words[phrase.end + 1] in UNIT_WORDS || phrase.end + 1 >= words.length);
+        convert = (afterName && !beforeUnit && (phrase.value >= 20 || !(w in NUMBER_WORDS) || nextIsQty)) ||
           (beforeUnit && !(w in NUMBER_WORDS));   // "sattar patte" -> "70 patte" (a quantity)
       }
       if (convert) out.push(String(phrase.value));
@@ -323,7 +381,13 @@
   // Accepts a list of words (from split) or a plain string.
   function readSegment(tokens) {
     const all = Array.isArray(tokens) ? tokens : normalize(tokens).split(' ').filter(Boolean);
-    const words = all.filter(w => !FILLER_WORDS.has(w) && w !== ',' && w !== ';' && w !== '.');
+    // "Azithromycin 500 Cipla wala": the company is not part of the medicine's name.
+    const found = findCompany(all, 'order');
+    const kept = found ? all.slice(0, found.start).concat(all.slice(found.end)) : all;
+    // "of" is a filler ("strip of Dolo") except right after a name and before its strength ("Afixim OF 200").
+    const nameOf = (w, k) => w === 'of' && k > 0 && isNameWord(kept[k - 1]) &&
+      (k + 1 >= kept.length || isDigits(kept[k + 1]) || kept[k + 1] in NUMBER_WORDS || kept[k + 1] in UNIT_WORDS);
+    const words = kept.filter((w, k) => (nameOf(w, k) || !FILLER_WORDS.has(w)) && w !== ',' && w !== ';' && w !== '.');
     let qty = null, strength = '', unit = null;
     const name = [];
 
@@ -345,7 +409,7 @@
       }
     });
 
-    return {
+    const seg = {
       spokenName: name.join(' '),
       strength,
       qty: qty === null ? 1 : qty,
@@ -353,6 +417,8 @@
       qtyMissing: qty === null,
       raw: all.join(' ')
     };
+    if (found) { seg.company = found.company.name; seg.maker = found.company.maker; }
+    return seg;
   }
 
   // Split an order and read every medicine in it. A dosage said after an item
@@ -990,6 +1056,14 @@
       const n = k > 0 ? nameBefore(clean, k, 0) : null;
       return { type: 'udhaar', name: n && n.start === 0 ? titleName(n.words) : null };
     }
+    // "Pan-D kaunsa batch pehle dena hai?" -> the batch to give first (FEFO)
+    if (has(/ (batch|baich|baech) /) && (has(/ (kaunsa|konsa|kaunsi|konsi|kon|kaun|which) /) || has(/ (pehle|pahle|first) /))) {
+      const words = t.trim().split(' ').filter(w => !['kaunsa', 'konsa', 'kaunsi', 'konsi', 'kon', 'kaun', 'sa', 'which', 'batch', 'baich',
+        'baech', 'pehle', 'pahle', 'first', 'dena', 'dene', 'de', 'du', 'doon', 'dun', 'hai', 'he', 'h', 'give', 'should', 'i', 'we',
+        'ka', 'ki', 'ke', 'ko', 'kya', 'kis', 'me', 'mein', 'se', 'wala', 'wali'].includes(w));
+      const seg = readSegment(words);
+      if (seg.spokenName) return { type: 'batch', name: seg.spokenName, strength: seg.strength };
+    }
     if (has(/ (expire|expires|expiring|expiry|ekspayar|ekspayari|ekspaiyar) /)) return { type: 'expiry' };
     if (has(/ (sale|sales|sel|bikri|bikree|kamai|collection|galla) /) &&
         has(/ (aaj|aj|today|kitni|kitna|kitne|how|total|ki|hui|ka) /)) return { type: 'sales' };
@@ -997,6 +1071,19 @@
         (has(/ khatam /) && has(/ (kya|kaun|kaunsi|konsi|kaunsa|raha|rahi|rahe|hone) /)) ||
         (has(/ kam /) && has(/ (kaunsi|konsi|kaun|kya|kaunsa) /) && has(/ (dawai|dawa|dawaiyan|medicine|medicines|cheez|stock|hai) /))) {
       return { type: 'lowstock' };
+    }
+
+    // A company on its own, or with stock words: "Cipla wala stock", "Cipla ka stock", "Cipla ki dawai",
+    // "Cipla ke products", "Cipla wala". Only when nothing else names a medicine.
+    const tw = t.trim().split(' ');
+    const comp = findCompany(tw, 'query');
+    if (comp) {
+      const rest = tw.slice(0, comp.start).concat(tw.slice(comp.end)).filter(w => !COMPANY_QUERY_WORDS.has(w) &&
+        !FILLER_WORDS.has(w) && !(w in UNIT_WORDS) && !(w in NUMBER_WORDS) && !isDigits(w));
+      if (!rest.length) {
+        const asked = tw.some(w => COMPANY_ASK_WORDS.has(w));
+        return { type: 'company', company: comp.company.name, maker: comp.company.maker, bare: !asked };
+      }
     }
 
     // Stock of one medicine: a question word plus a medicine name.
@@ -1024,6 +1111,62 @@
          .replace(/oo/g, 'u').replace(/aa/g, 'a').replace(/y/g, 'i')
          .replace(/c(?=[ei])/g, 's').replace(/c/g, 'k');
     return t.replace(/(.)\1+/g, '$1');
+  }
+
+  // Words of a company question: "stock", "kitna ... hai", "dawai", "products", "dikhao" ...
+  const COMPANY_ASK_WORDS = new Set(['stock', 'stok', 'dawai', 'dawa', 'dawaiyan', 'davai', 'products', 'product', 'maal',
+    'medicine', 'medicines', 'items', 'item', 'kitna', 'kitni', 'kitne', 'bacha', 'bache', 'bachi', 'list', 'dikhao', 'dikhaiye', 'show']);
+  const COMPANY_QUERY_WORDS = new Set([...COMPANY_ASK_WORDS, 'hai', 'hain', 'he', 'h', 'kya', 'kaun', 'kaunsi', 'konsi', 'kaunsa',
+    'sab', 'saari', 'sari', 'all', 'available', 'left', 'how', 'many', 'much', 'of', 'in', 'me', 'mein', 'se', 'ki', 'ka', 'ke']);
+
+  // Words that mark a company right after its name: "Cipla wala", "Cipla ka", "Sun Pharma ki".
+  const COMPANY_MARKERS = new Set(['wala', 'wali', 'wale', 'waala', 'waali', 'waale', 'vala', 'vali', 'vale', 'ka', 'ki', 'ke']);
+
+  // The company whose spoken form sounds most like this phonetic key: { company, score } or null (score < 0.8).
+  // Short keys (4 letters or fewer: "sun", "ipca", "gsk") must match exactly.
+  // spanWords: how many spoken words the key came from; two words only match two-word names ("sun farma").
+  function companyByKey(key, spanWords) {
+    if (!key || key.length < 3) return null;
+    let best = null, bestScore = 0;
+    for (const c of COMPANIES) {
+      for (const { key: k, words } of c.keys) {
+        if ((spanWords || 1) > words) continue;
+        const score = k.length <= 4 || key.length <= 4 ? (k === key ? 1 : 0) : (k === key ? 1 : similarity(key, k));
+        if (score > bestScore) { best = c; bestScore = score; }
+      }
+    }
+    return bestScore >= 0.8 ? { company: best, score: bestScore } : null;
+  }
+
+  // Find a company in a list of words (one or two words: "cipla", "sun farma", "dr reddy").
+  // Many real brands sound close to a company ("Ciplar", "Olkem", "Zinus"), so how sure we must be
+  // depends on where the words come from:
+  //   "loose": any match of 0.8 or more (matchCompany)
+  //   "query": an exact sound match, or a close one followed by wala / ka / ki / ke ("sipala wala stock")
+  //   "order": followed by wala / ka / ki / ke ("Azithromycin 500 sipla wala"), or an exact two-word name ("sun pharma")
+  // Returns { company: { name, maker }, start, end } or null.
+  function findCompany(words, mode) {
+    for (let i = 0; i < words.length; i++) {
+      if (!/^[a-z]/.test(words[i] || '')) continue;
+      for (const len of [2, 1]) {
+        const span = words.slice(i, i + len);
+        if (span.length < len || span.some(w => !/^[a-z]+$/.test(w) || FILLER_WORDS.has(w) || w in UNIT_WORDS || w in NUMBER_VALUES)) continue;
+        const m = companyByKey(phon(span.join('')), len);
+        if (!m) continue;
+        const marked = COMPANY_MARKERS.has(words[i + len]);
+        const ok = mode === 'loose' ? true
+          : mode === 'query' ? m.score === 1 || marked
+          : marked || (len === 2 && m.score === 1);
+        if (ok) return { company: { name: m.company.name, maker: m.company.maker }, start: i, end: i + len };
+      }
+    }
+    return null;
+  }
+
+  // The company named in some text ("sipla", "seepla", "sipala" -> { name: "Cipla", maker: "cipla" }), or null.
+  function matchCompany(text) {
+    const f = findCompany(normalize(text).split(' '), 'loose');
+    return f ? f.company : null;
   }
 
   // Edit distance between two strings.
@@ -1093,7 +1236,207 @@
     return null;
   }
 
+  /* ---------------------------------------------------------------- *
+   * "Kitna hua?" counter: "agla", "aur Pan-D", "Dolo hatao"
+   * ---------------------------------------------------------------- */
+
+  const COUNTER_NEXT = new Set(['agla', 'agla customer', 'agle', 'agle customer', 'agla wala', 'next', 'next customer',
+    'ho gaya', 'hogaya', 'ho gya', 'bas ho gaya', 'aage', 'aage badho']);
+  const COUNTER_ADD_RE = /^(?:aur|or|and|plus|also|ek aur|aur ek|bhi)\s+(.+)$/;
+  const COUNTER_REMOVE_RE = /^(.+?)\s+(?:hatao|hata do|hata dijiye|hatana|nikalo|nikal do|cancel karo|remove karo|remove)$|^(?:remove|hatao)\s+(.+)$/;
+
+  // { type: "next" } (save this sale, next customer) | { type: "add", rest } ("aur Pan-D ek") |
+  // { type: "remove", name } ("Dolo hatao") | null. "galat" / "last hatao" stay the removeLast command.
+  function detectCounter(text) {
+    const t = normalize(text).replace(/[,.;]/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^(?:ji|bhai|bhaiya|please)\s+/, '').replace(/\s+(?:ji|please)$/, '');
+    if (!t) return null;
+    if (COUNTER_NEXT.has(t)) return { type: 'next' };
+    const add = COUNTER_ADD_RE.exec(t);
+    if (add) return { type: 'add', rest: add[1] };
+    const rm = COUNTER_REMOVE_RE.exec(t);
+    if (rm) {
+      const name = (rm[1] || rm[2]).trim();
+      if (name && !/^(?:last|last item|pichla|pichhla|sab|ye|yeh|isko|galat|item)$/.test(name)) return { type: 'remove', name };
+    }
+    return null;
+  }
+
+  /* ---------------------------------------------------------------- *
+   * Voice privacy: "chup raho", "dheere bolo", "awaaz chalu"
+   * ---------------------------------------------------------------- */
+
+  const VOICE_MODE_PHRASES = [
+    ['silent', ['chup raho', 'chup', 'chup ho jao', 'silent mode', 'silent', 'awaaz band', 'awaz band', 'aawaz band', 'mute', 'awaaz band karo', 'bolna band karo']],
+    ['discreet', ['dheere bolo', 'dhire bolo', 'dheere', 'discreet mode', 'discreet', 'private mode', 'privacy mode', 'dheere se bolo']],
+    ['normal', ['bolna shuru karo', 'awaaz chalu', 'awaz chalu', 'aawaz chalu', 'awaaz chalu karo', 'normal mode', 'awaaz on', 'bolo']]
+  ].map(([mode, phrases]) => [mode, phrases.map(x => phon(x))]);
+
+  // The voice-reply mode asked for ("normal" | "discreet" | "silent"), or null. The whole utterance
+  // must be the phrase (compared by sound, so "आवाज़ बंद" and "awaaz band" both count): never an order.
+  function detectVoiceMode(text) {
+    const key = phon(normalize(text).replace(/[,.;]/g, ' ').split(' ').filter(w => w && !['please', 'ji', 'bhai', 'ab', 'zara', 'jara'].includes(w)).join(' '));
+    if (!key) return null;
+    for (const [mode, keys] of VOICE_MODE_PHRASES) if (keys.includes(key)) return mode;
+    return null;
+  }
+
+  /* ---------------------------------------------------------------- *
+   * Parchi check: "parchi check", "bas", "bill bana do", "Dolo mat do"
+   * ---------------------------------------------------------------- */
+
+  const CHECK_START_RE = /^(?:(?:parchi|parchee|parchiyan|prescription|parcha)\s+(?:check|chek|chaik|dekho|dekhiye|dekh\s+lo|check\s+karo|chek\s+karo)|check\s+parchi|(?:stock\s+|stok\s+)?(?:check|chek)\s+karo|kya\s+kya\s+hai|kya\s+kya\s+he)\b/;
+  const CHECK_END = new Set(['bas', 'bas ho gaya', 'ho gaya', 'hogaya', 'ho gya', 'done', 'bas itna', 'itna hi', 'bas itni', 'khatam', 'that is all', 'thats all']);
+  const CHECK_TO_BILL_RE = /\b(?:bill\s+(?:bana\s+do|banao|bana\s+dijiye|bana\s+de|kar\s+do|karo)|sab\s+(?:de\s+do|dedo|de\s+dijiye|de\s+dena)|make\s+(?:the\s+)?bill)\b/;
+  const CHECK_REMOVE_RE = /^(.+?)\s+(?:mat|mt|nahi|nahin)\s+(?:do|dena|dijiye|dalo|daalo|chahiye)$|^(.+?)\s+(?:hatao|hata\s+do|hata\s+dijiye|nikalo|nikal\s+do)$/;
+
+  // { type: "start", rest } | { type: "end" } | { type: "toBill" } | { type: "remove", name } | null.
+  // "start" works any time; the others only mean something while a check is open (the app decides).
+  function detectCheck(text) {
+    const t = normalize(text).replace(/[,.;]/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^(?:ji|bhai|bhaiya|zara|jara|please)\s+/, '').replace(/\s+(?:ji|please|zara|jara)$/, '');
+    if (!t) return null;
+    const start = CHECK_START_RE.exec(t);
+    if (start) {
+      // The rest keeps its commas ("parchi check Azee 500, Pan D") so the medicines stay apart.
+      let skip = start[0].split(' ').length;
+      const rest = normalize(text).split(' ').filter(w => {
+        if (skip > 0 && !/^[,.;]$/.test(w)) { skip--; return false; }
+        return skip <= 0;
+      }).join(' ').replace(/^[\s,.;]+/, '');
+      return { type: 'start', rest };
+    }
+    if (CHECK_END.has(t)) return { type: 'end' };
+    if (CHECK_TO_BILL_RE.test(t)) return { type: 'toBill' };
+    const rm = CHECK_REMOVE_RE.exec(t);
+    if (rm) {
+      const name = (rm[1] || rm[2]).trim();
+      if (name && !/^(last|pichla|pichhla|sab)$/.test(name)) return { type: 'remove', name };
+    }
+    return null;
+  }
+
+  // "Bill bana do": what goes on the bill and what goes on the "to order" list.
+  // rows: [{ spokenName, qty, unit, availability: { id, name, sellable } | null, chosenAlt: { id, name } | null, status }]
+  // A chosen same-salt alternative is billed instead; an item that cannot be given goes to "to order";
+  // when more is asked than can be given, the rest is ordered. Rows still waiting for a choice are left out.
+  function planCheckToBill(rows) {
+    const bill = [], order = [], unresolved = [];
+    (rows || []).forEach(r => {
+      const qty = Number(r.qty) > 0 ? Number(r.qty) : 1;
+      const unit = r.unit === 'tab' ? 'tab' : 'pack';
+      if (r.status === 'choose' && !r.availability) { unresolved.push(r); return; }
+      if (r.chosenAlt) { bill.push({ id: r.chosenAlt.id, name: r.chosenAlt.name, qty, unit }); return; }
+      const a = r.availability;
+      const can = a ? Number(a.sellable) || 0 : 0;
+      const packsWanted = unit === 'tab' && a && a.packSize ? qty / a.packSize : qty;
+      if (a && can > 0) {
+        if (packsWanted <= can + 1e-9) bill.push({ id: a.id, name: a.name, qty, unit });
+        else {
+          bill.push({ id: a.id, name: a.name, qty: Math.floor(can * 100) / 100, unit: 'pack' });
+          order.push({ id: a.id, name: a.name, qty: Math.round((packsWanted - can) * 100) / 100 });
+        }
+      } else {
+        order.push({ id: a ? a.id : '', name: a ? a.name : titleName(String(r.spokenName || '').split(' ')), qty });
+      }
+    });
+    return { bill, order, unresolved };
+  }
+
+  /* ---------------------------------------------------------------- *
+   * Voice sheet: one utterance = one purchase row
+   * ---------------------------------------------------------------- */
+
+  const SHEET_MRP_RE = /\b(?:mrp|m\s*r\s*p|em\s*a{0,2}r\s*(?:pi|pee)|printed\s+price|maximum\s+retail\s+price)\b\s*(?:rs\.?|₹|rupaye|rupees|rupye)?\s*[:\-]?\s*₹?\s*(\d+(?:\.\d+)?)/gi;
+  const SHEET_RATE_RE = /\b(?:purchase(?:\s+(?:rate|price))?|kharid(?:\s+(?:rate|daam|dam|ka))?|lene\s+ka|lene\s+ki|net\s+rate|ptr|rate|ret|reit)\b\s*(?:rs\.?|₹|rupaye|rupees|rupye)?\s*[:\-]?\s*₹?\s*(\d+(?:\.\d+)?)/gi;
+
+  // "Telma 40, Glenmark, batch T234, expiry March 2028, bees patte, MRP 180, rate 120" ->
+  // { name: "telma", strength: "40", company: "Glenmark", maker, batch: "T234", expiry: "2028-03",
+  //   qty: 20, unit: "pack", unitWord: "patte", mrp: 180, rate: 120 }. Any order; missing fields stay empty.
+  function parseSheetRow(text) {
+    const out = { name: '', strength: '', company: '', maker: '', batch: '', expiry: '', qty: null, unit: 'pack', unitWord: '', mrp: null, rate: null };
+    let t = ' ' + latin(text) + ' ';
+    t = t.replace(EXPIRY_RE, (all, mon, yr) => {
+      const m = monthNumber(mon);
+      if (!m) return all;
+      out.expiry = `${yr.length === 2 ? 2000 + +yr : +yr}-${String(m).padStart(2, '0')}`;
+      return ' , ';
+    });
+    t = t.replace(SHEET_MRP_RE, (all, n) => { out.mrp = parseFloat(n); return ' , '; });
+    t = t.replace(SHEET_RATE_RE, (all, n) => { out.rate = parseFloat(n); return ' , '; });
+    t = t.replace(BATCH_RE, (all, code) => { out.batch = code.toUpperCase(); return ' , '; });
+    let words = normalize(t).split(' ').filter(Boolean);
+    const comp = findCompany(words, 'query');
+    if (comp) {
+      out.company = comp.company.name;
+      out.maker = comp.company.maker;
+      words = words.slice(0, comp.start).concat(words.slice(comp.end + (COMPANY_MARKERS.has(words[comp.end]) ? 1 : 0)));
+    }
+    const unitWord = words.find(w => w in UNIT_WORDS);
+    if (unitWord) out.unitWord = unitWord;
+    const seg = readSegment(words);
+    out.name = seg.spokenName;
+    out.strength = seg.strength;
+    out.qty = seg.qtyMissing ? null : seg.qty;
+    out.unit = seg.unit;
+    return out;
+  }
+
+  // An expiry typed or said on its own: "Mar 2028", "march 28", "3/28", "03 2028", "2028-03" -> "2028-03", or "".
+  function parseExpiry(text) {
+    const s = String(text || '').trim();
+    const iso = /^(\d{4})-(\d{1,2})$/.exec(s);
+    if (iso && +iso[2] >= 1 && +iso[2] <= 12) return `${iso[1]}-${iso[2].padStart(2, '0')}`;
+    let out = '';
+    ('expiry ' + latin(s)).replace(EXPIRY_RE, (all, mon, yr) => {
+      const m = monthNumber(mon);
+      if (m && !out) out = `${yr.length === 2 ? 2000 + +yr : +yr}-${String(m).padStart(2, '0')}`;
+      return all;
+    });
+    return out;
+  }
+
+  const ROW_ORDINALS = { pehli: 1, pahli: 1, pehla: 1, first: 1, doosri: 2, dusri: 2, doosra: 2, second: 2, teesri: 3, tisri: 3,
+    teesra: 3, third: 3, chauthi: 4, chautha: 4, fourth: 4, paanchvi: 5, panchvi: 5, paanchvin: 5, fifth: 5, chhathi: 6, chhati: 6,
+    sixth: 6, saatvi: 7, satvi: 7, seventh: 7, aathvi: 8, athvi: 8, eighth: 8, nauvi: 9, ninth: 9, dasvi: 10, tenth: 10 };
+  const QTY_FIELD_RE = /\b(?:qty|quantity|kwantiti|kwantity|matra|maatra|ginti|sankhya|nag)\b\s*(?:ko\s+)?(.+)$/;
+  const EDIT_VERB_RE = /\s+(?:karo|kar\s+do|kar\s+dijiye|kijiye|kardo|badlo|badal\s+do|change\s+karo|change\s+kar\s+do|set\s+karo|likho|likh\s+do|rakho|rakh\s+do)$/;
+
+  // Commands on the Sheet screen: { type: "removeLast" } | { type: "export" } | { type: "addToStock" } | { type: "newSheet" }
+  // | { type: "edit", row: 3 | null (null = the last row), fields: { qty?, expiry?, mrp?, rate?, batch?, company? } } | null.
+  function detectSheetCommand(text) {
+    const raw = latin(text).toLowerCase().replace(/[,.;!?]/g, ' ').replace(/\s+/g, ' ').trim();
+    const t = normalize(text).replace(/[,.;]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    if (/^(?:pichli|pichhli|pichla|pichhla|last|aakhri|akhri|aakhiri)\s+(?:row|line|item|entry|wali\s+row)\s+(?:hatao|hata\s+do|hata\s+dijiye|delete(?:\s+karo)?|remove(?:\s+karo)?|mitao|mita\s+do|kaato|kato|kaat\s+do)$/.test(t) ||
+        /^(?:delete|remove)\s+(?:the\s+)?last\s+(?:row|line)$/.test(t)) return { type: 'removeLast' };
+    if (/^(?:sheet\s+(?:save|seve)\s+(?:karo|kar\s+do|kijiye)|excel\s+(?:banao|bana\s+do|banaiye|bana\s+dijiye|download(?:\s+karo)?|bhejo|nikalo)|download\s+(?:karo|excel|kar\s+do)|(?:save|download)\s+(?:the\s+)?(?:sheet|excel))$/.test(t)) return { type: 'export' };
+    if (/\bstock\s+(?:mein|me|main|men)\s+(?:daal|dal|daalo|dalo|add|jodo|jod)\s*(?:do|dijiye|karo|kar\s+do|de|dena)?$/.test(t) ||
+        /^(?:add\s+(?:it\s+|all\s+|sheet\s+)?to\s+stock|stock\s+in\s+(?:karo|kar\s+do))$/.test(t)) return { type: 'addToStock' };
+    if (/^(?:naya|nayi|nai|new)\s+(?:sheet|shit|seet|shiit)(?:\s+(?:banao|shuru\s+karo|kholo))?$/.test(t)) return { type: 'newSheet' };
+
+    // Edits end with "karo" ("expiry April 2028 karo", "teesri row ki quantity tees karo") or name a row ("row 3 qty 30").
+    let body = raw;
+    const hasVerb = EDIT_VERB_RE.test(body);
+    body = body.replace(EDIT_VERB_RE, '');
+    let row = null;
+    const byNumber = /^(?:row|line|entry|number|no|nambar)\s*(\d{1,3})\s*(?:ki|ka|ke|mein|me|wali)?\s+/.exec(body);
+    const byOrdinal = /^([a-z]+)\s+(?:row|line|entry)\s*(?:ki|ka|ke|mein|me|wali)?\s+/.exec(body);
+    if (byNumber) { row = +byNumber[1]; body = body.slice(byNumber[0].length); }
+    else if (byOrdinal && ROW_ORDINALS[byOrdinal[1]]) { row = ROW_ORDINALS[byOrdinal[1]]; body = body.slice(byOrdinal[0].length); }
+    if (!hasVerb && row === null) return null;
+    const fields = {};
+    const q = QTY_FIELD_RE.exec(body);
+    if (q) { const n = readNumber(q[1]); if (n > 0) fields.qty = n; body = body.slice(0, q.index); }
+    const r = parseSheetRow(body);
+    ['expiry', 'mrp', 'rate', 'batch', 'company'].forEach(k => { if (r[k]) fields[k] = r[k]; });
+    if (fields.company) fields.maker = r.maker;
+    if (!Object.keys(fields).length) return null;
+    return { type: 'edit', row, fields };
+  }
+
   return { normalize, split, readSegment, parse, detectCommand, decide, pickOption, readNumber, transliterate,
+    detectVoiceMode, detectCheck, planCheckToBill, detectCounter, parseSheetRow, parseExpiry, detectSheetCommand,
     phon, similarity, matchSaltName, isSaltName, detectCustomer, detectRepeat, detectQuery, detectStockIn, detectNewItem,
-    readDosage, detectDoseFor, detectDiscount, detectPayment, detectDoctor };
+    readDosage, detectDoseFor, detectDiscount, detectPayment, detectDoctor, matchCompany };
 });

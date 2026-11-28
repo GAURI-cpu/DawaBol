@@ -1,0 +1,1168 @@
+{
+  "date": "2026-11-28T15:44:38.776Z",
+  "source": "db.json",
+  "itemsInStock": 241950,
+  "itemsTested": 5000,
+  "mode": "sample 5000 (seed 20241128)",
+  "seconds": 207.5,
+  "perItemMs": 41.27,
+  "estimatedAllSeconds": 9986,
+  "overall": {
+    "total": 18544,
+    "CORRECT": 9207,
+    "ASKED": 2764,
+    "NOTFOUND": 4552,
+    "WRONG": 2021,
+    "CORRECT%": 49.6,
+    "ASKED%": 14.9,
+    "NOTFOUND%": 24.5,
+    "WRONG%": 10.9,
+    "usable%": 64.6
+  },
+  "byType": {
+    "normal": {
+      "total": 5000,
+      "CORRECT": 3125,
+      "ASKED": 696,
+      "NOTFOUND": 601,
+      "WRONG": 578,
+      "CORRECT%": 62.5,
+      "ASKED%": 13.9,
+      "NOTFOUND%": 12,
+      "WRONG%": 11.6,
+      "usable%": 76.4
+    },
+    "deva": {
+      "total": 5000,
+      "CORRECT": 2918,
+      "ASKED": 702,
+      "NOTFOUND": 796,
+      "WRONG": 584,
+      "CORRECT%": 58.4,
+      "ASKED%": 14,
+      "NOTFOUND%": 15.9,
+      "WRONG%": 11.7,
+      "usable%": 72.4
+    },
+    "numwords": {
+      "total": 3346,
+      "CORRECT": 1512,
+      "ASKED": 728,
+      "NOTFOUND": 626,
+      "WRONG": 480,
+      "CORRECT%": 45.2,
+      "ASKED%": 21.8,
+      "NOTFOUND%": 18.7,
+      "WRONG%": 14.3,
+      "usable%": 66.9
+    },
+    "salt": {
+      "total": 2363,
+      "CORRECT": 0,
+      "ASKED": 193,
+      "NOTFOUND": 2170,
+      "WRONG": 0,
+      "CORRECT%": 0,
+      "ASKED%": 8.2,
+      "NOTFOUND%": 91.8,
+      "WRONG%": 0,
+      "usable%": 8.2
+    },
+    "mishear": {
+      "total": 2308,
+      "CORRECT": 1303,
+      "ASKED": 345,
+      "NOTFOUND": 316,
+      "WRONG": 344,
+      "CORRECT%": 56.5,
+      "ASKED%": 14.9,
+      "NOTFOUND%": 13.7,
+      "WRONG%": 14.9,
+      "usable%": 71.4
+    },
+    "company": {
+      "total": 527,
+      "CORRECT": 349,
+      "ASKED": 100,
+      "NOTFOUND": 43,
+      "WRONG": 35,
+      "CORRECT%": 66.2,
+      "ASKED%": 19,
+      "NOTFOUND%": 8.2,
+      "WRONG%": 6.6,
+      "usable%": 85.2
+    }
+  },
+  "byForm": {
+    "tablet": {
+      "total": 11810,
+      "CORRECT": 5731,
+      "ASKED": 1541,
+      "NOTFOUND": 3132,
+      "WRONG": 1406,
+      "CORRECT%": 48.5,
+      "ASKED%": 13,
+      "NOTFOUND%": 26.5,
+      "WRONG%": 11.9,
+      "usable%": 61.6
+    },
+    "injection": {
+      "total": 2610,
+      "CORRECT": 1158,
+      "ASKED": 450,
+      "NOTFOUND": 677,
+      "WRONG": 325,
+      "CORRECT%": 44.4,
+      "ASKED%": 17.2,
+      "NOTFOUND%": 25.9,
+      "WRONG%": 12.5,
+      "usable%": 61.6
+    },
+    "capsule": {
+      "total": 1586,
+      "CORRECT": 796,
+      "ASKED": 211,
+      "NOTFOUND": 391,
+      "WRONG": 188,
+      "CORRECT%": 50.2,
+      "ASKED%": 13.3,
+      "NOTFOUND%": 24.7,
+      "WRONG%": 11.9,
+      "usable%": 63.5
+    },
+    "syrup": {
+      "total": 1565,
+      "CORRECT": 928,
+      "ASKED": 313,
+      "NOTFOUND": 263,
+      "WRONG": 61,
+      "CORRECT%": 59.3,
+      "ASKED%": 20,
+      "NOTFOUND%": 16.8,
+      "WRONG%": 3.9,
+      "usable%": 79.3
+    },
+    "cream": {
+      "total": 311,
+      "CORRECT": 157,
+      "ASKED": 104,
+      "NOTFOUND": 38,
+      "WRONG": 12,
+      "CORRECT%": 50.5,
+      "ASKED%": 33.4,
+      "NOTFOUND%": 12.2,
+      "WRONG%": 3.9,
+      "usable%": 83.9
+    },
+    "drops": {
+      "total": 259,
+      "CORRECT": 198,
+      "ASKED": 28,
+      "NOTFOUND": 22,
+      "WRONG": 11,
+      "CORRECT%": 76.4,
+      "ASKED%": 10.8,
+      "NOTFOUND%": 8.5,
+      "WRONG%": 4.2,
+      "usable%": 87.3
+    },
+    "other": {
+      "total": 110,
+      "CORRECT": 72,
+      "ASKED": 16,
+      "NOTFOUND": 13,
+      "WRONG": 9,
+      "CORRECT%": 65.5,
+      "ASKED%": 14.5,
+      "NOTFOUND%": 11.8,
+      "WRONG%": 8.2,
+      "usable%": 80
+    },
+    "gel": {
+      "total": 99,
+      "CORRECT": 62,
+      "ASKED": 28,
+      "NOTFOUND": 4,
+      "WRONG": 5,
+      "CORRECT%": 62.6,
+      "ASKED%": 28.3,
+      "NOTFOUND%": 4,
+      "WRONG%": 5.1,
+      "usable%": 90.9
+    },
+    "lotion": {
+      "total": 75,
+      "CORRECT": 28,
+      "ASKED": 39,
+      "NOTFOUND": 6,
+      "WRONG": 2,
+      "CORRECT%": 37.3,
+      "ASKED%": 52,
+      "NOTFOUND%": 8,
+      "WRONG%": 2.7,
+      "usable%": 89.3
+    },
+    "solution": {
+      "total": 37,
+      "CORRECT": 19,
+      "ASKED": 17,
+      "NOTFOUND": 0,
+      "WRONG": 1,
+      "CORRECT%": 51.4,
+      "ASKED%": 45.9,
+      "NOTFOUND%": 0,
+      "WRONG%": 2.7,
+      "usable%": 97.3
+    },
+    "powder": {
+      "total": 31,
+      "CORRECT": 16,
+      "ASKED": 10,
+      "NOTFOUND": 5,
+      "WRONG": 0,
+      "CORRECT%": 51.6,
+      "ASKED%": 32.3,
+      "NOTFOUND%": 16.1,
+      "WRONG%": 0,
+      "usable%": 83.9
+    },
+    "inhaler": {
+      "total": 26,
+      "CORRECT": 24,
+      "ASKED": 2,
+      "NOTFOUND": 0,
+      "WRONG": 0,
+      "CORRECT%": 92.3,
+      "ASKED%": 7.7,
+      "NOTFOUND%": 0,
+      "WRONG%": 0,
+      "usable%": 100
+    },
+    "spray": {
+      "total": 25,
+      "CORRECT": 18,
+      "ASKED": 5,
+      "NOTFOUND": 1,
+      "WRONG": 1,
+      "CORRECT%": 72,
+      "ASKED%": 20,
+      "NOTFOUND%": 4,
+      "WRONG%": 4,
+      "usable%": 92
+    }
+  },
+  "byCompany": {
+    "Sun Pharmaceutical Industries Ltd": {
+      "total": 258,
+      "CORRECT": 159,
+      "ASKED": 54,
+      "NOTFOUND": 37,
+      "WRONG": 8,
+      "CORRECT%": 61.6,
+      "ASKED%": 20.9,
+      "NOTFOUND%": 14.3,
+      "WRONG%": 3.1,
+      "usable%": 82.6
+    },
+    "Intas Pharmaceuticals Ltd": {
+      "total": 198,
+      "CORRECT": 130,
+      "ASKED": 23,
+      "NOTFOUND": 34,
+      "WRONG": 11,
+      "CORRECT%": 65.7,
+      "ASKED%": 11.6,
+      "NOTFOUND%": 17.2,
+      "WRONG%": 5.6,
+      "usable%": 77.3
+    },
+    "Alkem Laboratories Ltd": {
+      "total": 163,
+      "CORRECT": 89,
+      "ASKED": 39,
+      "NOTFOUND": 28,
+      "WRONG": 7,
+      "CORRECT%": 54.6,
+      "ASKED%": 23.9,
+      "NOTFOUND%": 17.2,
+      "WRONG%": 4.3,
+      "usable%": 78.5
+    },
+    "Torrent Pharmaceuticals Ltd": {
+      "total": 160,
+      "CORRECT": 91,
+      "ASKED": 27,
+      "NOTFOUND": 31,
+      "WRONG": 11,
+      "CORRECT%": 56.9,
+      "ASKED%": 16.9,
+      "NOTFOUND%": 19.4,
+      "WRONG%": 6.9,
+      "usable%": 73.8
+    },
+    "Cipla Ltd": {
+      "total": 159,
+      "CORRECT": 92,
+      "ASKED": 37,
+      "NOTFOUND": 26,
+      "WRONG": 4,
+      "CORRECT%": 57.9,
+      "ASKED%": 23.3,
+      "NOTFOUND%": 16.4,
+      "WRONG%": 2.5,
+      "usable%": 81.1
+    },
+    "Abbott": {
+      "total": 147,
+      "CORRECT": 73,
+      "ASKED": 28,
+      "NOTFOUND": 27,
+      "WRONG": 19,
+      "CORRECT%": 49.7,
+      "ASKED%": 19,
+      "NOTFOUND%": 18.4,
+      "WRONG%": 12.9,
+      "usable%": 68.7
+    },
+    "Lupin Ltd": {
+      "total": 139,
+      "CORRECT": 73,
+      "ASKED": 33,
+      "NOTFOUND": 20,
+      "WRONG": 13,
+      "CORRECT%": 52.5,
+      "ASKED%": 23.7,
+      "NOTFOUND%": 14.4,
+      "WRONG%": 9.4,
+      "usable%": 76.3
+    },
+    "Zydus Cadila": {
+      "total": 129,
+      "CORRECT": 62,
+      "ASKED": 41,
+      "NOTFOUND": 16,
+      "WRONG": 10,
+      "CORRECT%": 48.1,
+      "ASKED%": 31.8,
+      "NOTFOUND%": 12.4,
+      "WRONG%": 7.8,
+      "usable%": 79.8
+    },
+    "Mankind Pharma Ltd": {
+      "total": 127,
+      "CORRECT": 54,
+      "ASKED": 24,
+      "NOTFOUND": 39,
+      "WRONG": 10,
+      "CORRECT%": 42.5,
+      "ASKED%": 18.9,
+      "NOTFOUND%": 30.7,
+      "WRONG%": 7.9,
+      "usable%": 61.4
+    },
+    "Leeford Healthcare Ltd": {
+      "total": 101,
+      "CORRECT": 45,
+      "ASKED": 35,
+      "NOTFOUND": 17,
+      "WRONG": 4,
+      "CORRECT%": 44.6,
+      "ASKED%": 34.7,
+      "NOTFOUND%": 16.8,
+      "WRONG%": 4,
+      "usable%": 79.2
+    },
+    "Micro Labs Ltd": {
+      "total": 97,
+      "CORRECT": 50,
+      "ASKED": 22,
+      "NOTFOUND": 12,
+      "WRONG": 13,
+      "CORRECT%": 51.5,
+      "ASKED%": 22.7,
+      "NOTFOUND%": 12.4,
+      "WRONG%": 13.4,
+      "usable%": 74.2
+    },
+    "Macleods Pharmaceuticals Pvt Ltd": {
+      "total": 93,
+      "CORRECT": 45,
+      "ASKED": 20,
+      "NOTFOUND": 19,
+      "WRONG": 9,
+      "CORRECT%": 48.4,
+      "ASKED%": 21.5,
+      "NOTFOUND%": 20.4,
+      "WRONG%": 9.7,
+      "usable%": 69.9
+    },
+    "Emcure Pharmaceuticals Ltd": {
+      "total": 80,
+      "CORRECT": 47,
+      "ASKED": 14,
+      "NOTFOUND": 19,
+      "WRONG": 0,
+      "CORRECT%": 58.8,
+      "ASKED%": 17.5,
+      "NOTFOUND%": 23.8,
+      "WRONG%": 0,
+      "usable%": 76.3
+    },
+    "Glenmark Pharmaceuticals Ltd": {
+      "total": 75,
+      "CORRECT": 29,
+      "ASKED": 20,
+      "NOTFOUND": 20,
+      "WRONG": 6,
+      "CORRECT%": 38.7,
+      "ASKED%": 26.7,
+      "NOTFOUND%": 26.7,
+      "WRONG%": 8,
+      "usable%": 65.3
+    },
+    "Cadila Pharmaceuticals Ltd": {
+      "total": 62,
+      "CORRECT": 46,
+      "ASKED": 5,
+      "NOTFOUND": 9,
+      "WRONG": 2,
+      "CORRECT%": 74.2,
+      "ASKED%": 8.1,
+      "NOTFOUND%": 14.5,
+      "WRONG%": 3.2,
+      "usable%": 82.3
+    },
+    "Aristo Pharmaceuticals Pvt Ltd": {
+      "total": 52,
+      "CORRECT": 26,
+      "ASKED": 8,
+      "NOTFOUND": 10,
+      "WRONG": 8,
+      "CORRECT%": 50,
+      "ASKED%": 15.4,
+      "NOTFOUND%": 19.2,
+      "WRONG%": 15.4,
+      "usable%": 65.4
+    },
+    "East West Pharma": {
+      "total": 46,
+      "CORRECT": 21,
+      "ASKED": 7,
+      "NOTFOUND": 16,
+      "WRONG": 2,
+      "CORRECT%": 45.7,
+      "ASKED%": 15.2,
+      "NOTFOUND%": 34.8,
+      "WRONG%": 4.3,
+      "usable%": 60.9
+    },
+    "Dr Reddy's Laboratories Ltd": {
+      "total": 39,
+      "CORRECT": 25,
+      "ASKED": 7,
+      "NOTFOUND": 3,
+      "WRONG": 4,
+      "CORRECT%": 64.1,
+      "ASKED%": 17.9,
+      "NOTFOUND%": 7.7,
+      "WRONG%": 10.3,
+      "usable%": 82.1
+    },
+    "Alembic Pharmaceuticals Ltd": {
+      "total": 33,
+      "CORRECT": 23,
+      "ASKED": 1,
+      "NOTFOUND": 9,
+      "WRONG": 0,
+      "CORRECT%": 69.7,
+      "ASKED%": 3,
+      "NOTFOUND%": 27.3,
+      "WRONG%": 0,
+      "usable%": 72.7
+    },
+    "Elder Pharmaceuticals Ltd": {
+      "total": 26,
+      "CORRECT": 16,
+      "ASKED": 2,
+      "NOTFOUND": 8,
+      "WRONG": 0,
+      "CORRECT%": 61.5,
+      "ASKED%": 7.7,
+      "NOTFOUND%": 30.8,
+      "WRONG%": 0,
+      "usable%": 69.2
+    }
+  },
+  "failureReasons": {
+    "normal": {
+      "asked, right medicine not among options": 578,
+      "other medicine": 571,
+      "best score below 0.62": 14,
+      "extra bill line": 7,
+      "salt: not in the 5 brands shown": 3,
+      "parser found no medicine": 3,
+      "salt has no brands at this strength": 2,
+      "routed as query:stock": 1
+    },
+    "numwords": {
+      "asked, right medicine not among options": 605,
+      "other medicine": 480,
+      "salt has no brands at this strength": 3,
+      "best score below 0.62": 14,
+      "salt: not in the 5 brands shown": 2,
+      "parser found no medicine": 1,
+      "salt: resolved to another ingredient/strength": 1
+    },
+    "deva": {
+      "asked, right medicine not among options": 693,
+      "best score below 0.62": 96,
+      "other medicine": 579,
+      "extra bill line": 5,
+      "salt has no brands at this strength": 2,
+      "salt: not in the 5 brands shown": 2,
+      "parser found no medicine": 2,
+      "routed as query:stock": 1
+    },
+    "salt": {
+      "salt: not in the 5 brands shown": 2147,
+      "best score below 0.62": 17,
+      "no candidates": 1,
+      "salt has no brands at this strength": 1,
+      "salt: resolved to another ingredient/strength": 3,
+      "parser found no medicine": 1
+    },
+    "mishear": {
+      "asked, right medicine not among options": 302,
+      "other medicine": 341,
+      "best score below 0.62": 11,
+      "extra bill line": 3,
+      "salt has no brands at this strength": 2,
+      "salt: not in the 5 brands shown": 1
+    },
+    "company": {
+      "other medicine": 32,
+      "asked, right medicine not among options": 43,
+      "extra bill line": 3
+    }
+  },
+  "worstWrong": [
+    {
+      "type": "normal",
+      "spoken": "Huminsulin N 100 do",
+      "expected": "Huminsulin N 100IU/ml Injection",
+      "expectedSalt": "Insulin Isophane (100IU)",
+      "got": "Huminsulin R 100IU Cartridge",
+      "gotSalt": "Human insulin (100IU)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Ebram M 10 do patta",
+      "expected": "Ebram M 10mg/10mg Tablet",
+      "expectedSalt": "Ebastine (10mg) + Montelukast (10mg)",
+      "got": "Ebram 10mg Tablet",
+      "gotSalt": "Ebastine (10mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Flo Fast T 200 do patta",
+      "expected": "Flo Fast T 200mg/600mg Tablet",
+      "expectedSalt": "Ofloxacin (200mg) + Tinidazole (600mg)",
+      "got": "Flo Fast 200mg Tablet",
+      "gotSalt": "Ofloxacin (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "numwords",
+      "spoken": "Flo Fast T do sau ek patta",
+      "expected": "Flo Fast T 200mg/600mg Tablet",
+      "expectedSalt": "Ofloxacin (200mg) + Tinidazole (600mg)",
+      "got": "Flo Fast 200mg Tablet",
+      "gotSalt": "Ofloxacin (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Nimip-P 100 do patta",
+      "expected": "Nimip-P 100mg/500mg Tablet",
+      "expectedSalt": "Nimesulide (100mg) + Paracetamol (500mg)",
+      "got": "Nimip 100mg Tablet MD",
+      "gotSalt": "Nimesulide (100mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "numwords",
+      "spoken": "Nimip-P ek sau ek patta",
+      "expected": "Nimip-P 100mg/500mg Tablet",
+      "expectedSalt": "Nimesulide (100mg) + Paracetamol (500mg)",
+      "got": "Nimip 100mg Tablet MD",
+      "gotSalt": "Nimesulide (100mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "mishear",
+      "spoken": "cefmebi o 200 do patta",
+      "note": "drop final vowel",
+      "expected": "Cefmebio O 200mg/200mg Tablet",
+      "expectedSalt": "Cefixime (200mg) + Ofloxacin (200mg)",
+      "got": "Cefmebio 200 Tablet DT",
+      "gotSalt": "Cefixime (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Depten OZ 20 do patta",
+      "expected": "Depten OZ 20mg/10mg Tablet",
+      "expectedSalt": "Fluoxetine (20mg) + Olanzapine (10mg)",
+      "got": "Depten OZ 20 mg/5 mg Tablet",
+      "gotSalt": "Fluoxetine (20mg) + Olanzapine (5mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "numwords",
+      "spoken": "Depten OZ bees ek patta",
+      "expected": "Depten OZ 20mg/10mg Tablet",
+      "expectedSalt": "Fluoxetine (20mg) + Olanzapine (10mg)",
+      "got": "Depten OZ 20 mg/5 mg Tablet",
+      "gotSalt": "Fluoxetine (20mg) + Olanzapine (5mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "deva",
+      "spoken": "डेप्टेन ओज़ 20 दो पत्ता",
+      "expected": "Depten OZ 20mg/10mg Tablet",
+      "expectedSalt": "Fluoxetine (20mg) + Olanzapine (10mg)",
+      "got": "Depten OZ 20 mg/5 mg Tablet",
+      "gotSalt": "Fluoxetine (20mg) + Olanzapine (5mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "mishear",
+      "spoken": "depten oj 20 do patta",
+      "note": "z->j",
+      "expected": "Depten OZ 20mg/10mg Tablet",
+      "expectedSalt": "Fluoxetine (20mg) + Olanzapine (10mg)",
+      "got": "Depten OZ 20 mg/5 mg Tablet",
+      "gotSalt": "Fluoxetine (20mg) + Olanzapine (5mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Ucocetry LA 5 do patta",
+      "expected": "Ucocetry LA 5mg/60mg Tablet",
+      "expectedSalt": "Levocetirizine (5mg) + Ambroxol (60mg)",
+      "got": "Ucocetry L 5mg Tablet",
+      "gotSalt": "Levocetirizine (5mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "deva",
+      "spoken": "उकोसेट्री ला 5 दो पत्ता",
+      "expected": "Ucocetry LA 5mg/60mg Tablet",
+      "expectedSalt": "Levocetirizine (5mg) + Ambroxol (60mg)",
+      "got": "Ucocetry L 5mg Tablet",
+      "gotSalt": "Levocetirizine (5mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "deva",
+      "spoken": "अटकुरिउम 25 दो पत्ता",
+      "expected": "Atacurium 25mg/ml Injection",
+      "expectedSalt": "Atracurium (25mg/ml)",
+      "got": "Atcurium 25mg Injection",
+      "gotSalt": "Atracurium (25mg/2.5ml)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Sunglim M 1 do patta",
+      "expected": "Sunglim M 1mg/500mg Tablet",
+      "expectedSalt": "Glimepiride (1mg) + Metformin (500mg)",
+      "got": "Sunglim 1mg Tablet",
+      "gotSalt": "Glimepiride (1mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Intocef 250 do",
+      "expected": "Intocef 250mg/125mg Injection",
+      "expectedSalt": "Ceftriaxone (250mg) + Sulbactam (125mg)",
+      "got": "Intocef 250mg Injection",
+      "gotSalt": "Ceftriaxone (250mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "deva",
+      "spoken": "इन्टोसेफ़ 250 दो पत्ता",
+      "expected": "Intocef 250mg/125mg Injection",
+      "expectedSalt": "Ceftriaxone (250mg) + Sulbactam (125mg)",
+      "got": "Intocef 250mg Injection",
+      "gotSalt": "Ceftriaxone (250mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "deva",
+      "spoken": "सीग्नकोर्ट 6 दो पत्ता",
+      "expected": "Cygnacort 6 Tablet",
+      "expectedSalt": "Deflazacort (6mg)",
+      "got": "Signcort 6mg Oral Suspension",
+      "gotSalt": "Deflazacort (6mg/5ml)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Ferticleft C 100 do patta",
+      "expected": "Ferticleft C 100mg/100mg Capsule",
+      "expectedSalt": "Clomiphene (100mg) + Coenzyme Q10 (100mg)",
+      "got": "Ferticleft 100mg Capsule",
+      "gotSalt": "Clomiphene (100mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "numwords",
+      "spoken": "Ferticleft C ek sau ek patta",
+      "expected": "Ferticleft C 100mg/100mg Capsule",
+      "expectedSalt": "Clomiphene (100mg) + Coenzyme Q10 (100mg)",
+      "got": "Ferticleft 100mg Capsule",
+      "gotSalt": "Clomiphene (100mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Laviceftra S 1000 do",
+      "expected": "Laviceftra S 1000mg/500mg Injection",
+      "expectedSalt": "Ceftriaxone (1000mg) + Sulbactam (500mg)",
+      "got": "Laviceftra 1000mg Injection",
+      "gotSalt": "Ceftriaxone (1000mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "mishear",
+      "spoken": "jim 250 do patta",
+      "note": "drop final vowel",
+      "expected": "Jime 250mg Tablet",
+      "expectedSalt": "Amoxycillin (250mg)",
+      "got": "Zim 250mg Tablet",
+      "gotSalt": "Azithromycin (250mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Losris H 50 do patta",
+      "expected": "Losris H 50mg/12.5mg Tablet",
+      "expectedSalt": "Losartan (50mg) + Hydrochlorothiazide (12.5mg)",
+      "got": "Losris 50mg Tablet",
+      "gotSalt": "Losartan (50mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "numwords",
+      "spoken": "Losris H pachaas ek patta",
+      "expected": "Losris H 50mg/12.5mg Tablet",
+      "expectedSalt": "Losartan (50mg) + Hydrochlorothiazide (12.5mg)",
+      "got": "Losris 50mg Tablet",
+      "gotSalt": "Losartan (50mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Medipride M 1 do patta",
+      "expected": "Medipride M 1mg/500mg Tablet",
+      "expectedSalt": "Glimepiride (1mg) + Metformin (500mg)",
+      "got": "Medipride 1mg Tablet",
+      "gotSalt": "Glimepiride (1mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Afixim-OF 200 do patta",
+      "expected": "Afixim-OF 200mg/200mg Tablet",
+      "expectedSalt": "Cefixime (200mg) + Ofloxacin (200mg)",
+      "got": "Afixim 200mg Tablet",
+      "gotSalt": "Cefixime (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "numwords",
+      "spoken": "Afixim-OF do sau ek patta",
+      "expected": "Afixim-OF 200mg/200mg Tablet",
+      "expectedSalt": "Cefixime (200mg) + Ofloxacin (200mg)",
+      "got": "Afixim 200mg Tablet",
+      "gotSalt": "Cefixime (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "deva",
+      "spoken": "अफ़िक्सिम-ओफ़ 200 दो पत्ता",
+      "expected": "Afixim-OF 200mg/200mg Tablet",
+      "expectedSalt": "Cefixime (200mg) + Ofloxacin (200mg)",
+      "got": "Afixim 200mg Tablet",
+      "gotSalt": "Cefixime (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "normal",
+      "spoken": "Oriza OF 200 do patta",
+      "expected": "Oriza OF 200mg/500mg Tablet",
+      "expectedSalt": "Ofloxacin (200mg) + Ornidazole (500mg)",
+      "got": "Oriza 200mg Tablet",
+      "gotSalt": "Ofloxacin (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    },
+    {
+      "type": "numwords",
+      "spoken": "Oriza OF do sau ek patta",
+      "expected": "Oriza OF 200mg/500mg Tablet",
+      "expectedSalt": "Ofloxacin (200mg) + Ornidazole (500mg)",
+      "got": "Oriza 200mg Tablet",
+      "gotSalt": "Ofloxacin (200mg)",
+      "reason": "other medicine",
+      "score": 1.15,
+      "sameSalt": false
+    }
+  ],
+  "wrongCount": 2021,
+  "topNotFound": [
+    {
+      "pattern": "salt · salt: not in the 5 brands shown · plain brand",
+      "count": 1819,
+      "examples": [
+        "\"ondansetron 2 ek patta\" -> Vomic 2mg Drop",
+        "\"cefixime 100 ek patta\" -> Grewia 100mg Tablet",
+        "\"cefpodoxime proxetil 200 ek patta\" -> Cefpoma 200mg Tablet"
+      ]
+    },
+    {
+      "pattern": "deva · asked, right medicine not among options · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 477,
+      "examples": [
+        "\"निमुफ़िएड पी 100 दो पत्ता\" -> Nimufied P 100mg/325mg Tablet",
+        "\"इटोकव 20 दो पत्ता\" -> Itokav 20mg/150mg Capsule SR",
+        "\"लिमुस पी 100 दो पत्ता\" -> Limus P 100mg/325mg Tablet"
+      ]
+    },
+    {
+      "pattern": "normal · asked, right medicine not among options · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 458,
+      "examples": [
+        "\"Nimufied P 100 do patta\" -> Nimufied P 100mg/325mg Tablet",
+        "\"Itokav 20 do patta\" -> Itokav 20mg/150mg Capsule SR",
+        "\"Rabecas D 10 do patta\" -> Rabecas D 10mg/20mg Tablet"
+      ]
+    },
+    {
+      "pattern": "numwords · asked, right medicine not among options · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 458,
+      "examples": [
+        "\"Nimufied P ek sau ek patta\" -> Nimufied P 100mg/325mg Tablet",
+        "\"Krip Cef S paanch sau ek\" -> Krip Cef S 500mg/500mg Injection",
+        "\"Itokav bees ek patta\" -> Itokav 20mg/150mg Capsule SR"
+      ]
+    },
+    {
+      "pattern": "mishear · asked, right medicine not among options · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 212,
+      "examples": [
+        "\"itokaw 20 do patta\" -> Itokav 20mg/150mg Capsule SR",
+        "\"glimispic m 2 do patta\" -> Glimispica M 2mg/1000mg Tablet",
+        "\"clawigod lb 500 do patta\" -> Clavigood LB 500mg/125mg Tablet"
+      ]
+    },
+    {
+      "pattern": "salt · salt: not in the 5 brands shown · multi-word brand",
+      "count": 144,
+      "examples": [
+        "\"bisoprolol 2.5 ek patta\" -> StayHappi Bisoprolol 2.5mg Tablet",
+        "\"fenofibrate 160 ek patta\" -> TG Fit 160mg Tablet",
+        "\"cefadroxil 125 ek patta\" -> Neoxil KID 125mg Tablet"
+      ]
+    },
+    {
+      "pattern": "numwords · asked, right medicine not among options · plain brand",
+      "count": 125,
+      "examples": [
+        "\"Susten do sau ek\" -> Susten 200 Injection",
+        "\"Diocef do sau pachaas ek\" -> Diocef 250mg Injection",
+        "\"Oflobid do sau ek\" -> Oflobid 200mg Infusion"
+      ]
+    },
+    {
+      "pattern": "salt · salt: not in the 5 brands shown · no strength",
+      "count": 79,
+      "examples": [
+        "\"diclofenac 75 ek patta\" -> Fliclo Injection",
+        "\"ondansetron 2 ek patta\" -> Helicoset Injection",
+        "\"cefadroxil 250 ek patta\" -> Oysodrox Syrup"
+      ]
+    },
+    {
+      "pattern": "deva · best score below 0.62 · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 66,
+      "examples": [
+        "\"ज़ेलोफ़ेनक एमआर 100 दो पत्ता\" -> Zelofenac MR 100mg/325mg/250mg Tablet",
+        "\"क्लविगूड एलबी 500 दो पत्ता\" -> Clavigood LB 500mg/125mg Tablet",
+        "\"थुनोर गोल्ड 75 दो पत्ता\" -> Thunor Gold 75mg/10mg/75mg Tablet"
+      ]
+    },
+    {
+      "pattern": "deva · asked, right medicine not among options · plain brand",
+      "count": 54,
+      "examples": [
+        "\"डेफ़्ललेक 6 दो पत्ता\" -> Deflalec 6mg Tablet",
+        "\"मेलोप 0.1 दो पत्ता\" -> Melop 0.1% Eye Drop",
+        "\"सेट्रोकरे 0.25 दो पत्ता\" -> Cetrocare 0.25mg Injection"
+      ]
+    },
+    {
+      "pattern": "deva · asked, right medicine not among options · multi-word brand, no strength",
+      "count": 43,
+      "examples": [
+        "\"नूट्रोमेर प्लुस दो पत्ता\" -> Nootromer Plus Tablet",
+        "\"हिस्टा बीआर दो पत्ता\" -> Hista BR Syrup",
+        "\"टीप्लिन सी दो पत्ता\" -> Typlin C Tablet"
+      ]
+    },
+    {
+      "pattern": "normal · asked, right medicine not among options · plain brand",
+      "count": 42,
+      "examples": [
+        "\"Melop 0.1 do\" -> Melop 0.1% Eye Drop",
+        "\"Cetrocare 0.25 do\" -> Cetrocare 0.25mg Injection",
+        "\"Zypan 40 do\" -> Zypan 40mg Injection"
+      ]
+    },
+    {
+      "pattern": "mishear · asked, right medicine not among options · plain brand",
+      "count": 35,
+      "examples": [
+        "\"jypan 40 do\" -> Zypan 40mg Injection",
+        "\"amce 250 do\" -> Amcee 250mg Injection",
+        "\"jolax 0.25 do patta\" -> Zolax 0.25 Tablet"
+      ]
+    },
+    {
+      "pattern": "salt · salt: not in the 5 brands shown · very short brand",
+      "count": 35,
+      "examples": [
+        "\"glimepiride 2 ek patta\" -> SG 2mg Tablet",
+        "\"nicorandil 10 ek patta\" -> PCA 10mg Tablet",
+        "\"imipramine 25 ek patta\" -> Imee 25 Tablet"
+      ]
+    },
+    {
+      "pattern": "salt · salt: not in the 5 brands shown · punctuation in brand",
+      "count": 34,
+      "examples": [
+        "\"metoprolol succinate 47.5 ek patta\" -> Aclomet-XL 50 Tablet",
+        "\"esomeprazole 20 ek patta\" -> Inte-Zol 20 Capsule DR",
+        "\"ondansetron 8 ek patta\" -> Ondem-MD 8 Tablet"
+      ]
+    },
+    {
+      "pattern": "deva · asked, right medicine not among options · multi-word brand",
+      "count": 33,
+      "examples": [
+        "\"एल जी सेफ़ 200 दो पत्ता\" -> L G Cef 200mg Tablet",
+        "\"नोकोल्ड प्लुस 125 दो पत्ता\" -> Nocold Plus 125 mg/60 mg/1 mg Syrup",
+        "\"क्यू रब 20 दो पत्ता\" -> Q Rab 20mg Tablet"
+      ]
+    },
+    {
+      "pattern": "normal · asked, right medicine not among options · multi-word brand, no strength",
+      "count": 29,
+      "examples": [
+        "\"Nootromer Plus do patta\" -> Nootromer Plus Tablet",
+        "\"My Zole F do tube\" -> My Zole F Cream",
+        "\"Ascoril Plus do patta\" -> Ascoril Plus Tablet"
+      ]
+    },
+    {
+      "pattern": "deva · asked, right medicine not among options · punctuation in brand, no strength",
+      "count": 29,
+      "examples": [
+        "\"एले-एम दो पत्ता\" -> Ele-M Tablet",
+        "\"ट्र्फ़ी-एक्सएल दो पत्ता\" -> Trfy-XL Cream",
+        "\"इट-लब दो पत्ता\" -> IT-Lab Gel"
+      ]
+    },
+    {
+      "pattern": "company · asked, right medicine not among options · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 28,
+      "examples": [
+        "\"Pregabid D Intas ka ek patta\" -> Pregabid D 75/20 Capsule DR",
+        "\"Synalgesic 20 Pfizer ka ek patta\" -> Synalgesic 20mg/500mg Tablet",
+        "\"Normaline Plus 25 Mankind ka ek patta\" -> Normaline Plus 25mg/10mg Tablet"
+      ]
+    },
+    {
+      "pattern": "deva · asked, right medicine not among options · no strength",
+      "count": 20,
+      "examples": [
+        "\"नीपर दो पत्ता\" -> Neepar Suspension",
+        "\"रन्टक दो पत्ता\" -> Rantac Syrup Mint",
+        "\"सेट्रिला दो पत्ता\" -> Cetrila Syrup"
+      ]
+    },
+    {
+      "pattern": "mishear · asked, right medicine not among options · multi-word brand, no strength",
+      "count": 19,
+      "examples": [
+        "\"pemef forte do bottle\" -> Peemef Forte Syrup",
+        "\"my jole f do tube\" -> My Zole F Cream",
+        "\"corectal plus do bottle\" -> Correctal Plus Syrup"
+      ]
+    },
+    {
+      "pattern": "numwords · asked, right medicine not among options · multi-word brand",
+      "count": 17,
+      "examples": [
+        "\"Nocold Plus ek sau pachchees ek bottle\" -> Nocold Plus 125 mg/60 mg/1 mg Syrup",
+        "\"Jubiglim M teen ek patta\" -> Jubiglim M 3 Tablet PR",
+        "\"StayHappi Aripiprazole das ek patta\" -> StayHappi Aripiprazole 10mg Tablet"
+      ]
+    },
+    {
+      "pattern": "salt · best score below 0.62 · plain brand",
+      "count": 14,
+      "examples": [
+        "\"progesterone (natural micronized) 100 ek patta\" -> Nafiprone 100mg Soft Gelatin Capsule",
+        "\"progesterone (natural micronized) 100 ek patta\" -> Softy 100mg Capsule",
+        "\"progesterone (natural micronized) 200 ek patta\" -> Freegest 200mg Soft Gelatin Capsule"
+      ]
+    },
+    {
+      "pattern": "normal · best score below 0.62 · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 14,
+      "examples": [
+        "\"Thunor Gold 75 do patta\" -> Thunor Gold 75mg/10mg/75mg Tablet",
+        "\"D Sick P 100 do patta\" -> D Sick P 100mg/325mg Tablet",
+        "\"Damclav CV 500 do patta\" -> Damclav CV 500mg/125mg Tablet"
+      ]
+    },
+    {
+      "pattern": "numwords · best score below 0.62 · digits in brand, punctuation in brand, multi-word brand, no strength",
+      "count": 14,
+      "examples": [
+        "\"D Sick P ek sau ek patta\" -> D Sick P 100mg/325mg Tablet",
+        "\"Damclav CV paanch sau ek patta\" -> Damclav CV 500mg/125mg Tablet",
+        "\"DXN-SB ek hazaar ek\" -> DXN-SB 1000mg/500mg Injection"
+      ]
+    },
+    {
+      "pattern": "normal · asked, right medicine not among options · multi-word brand",
+      "count": 14,
+      "examples": [
+        "\"Nocold Plus 125 do bottle\" -> Nocold Plus 125 mg/60 mg/1 mg Syrup",
+        "\"Glimpure MV 2.3 do patta\" -> Glimpure MV 2.3 Tablet",
+        "\"Tetan CT 6.25 do patta\" -> Tetan CT 6.25 Tablet"
+      ]
+    },
+    {
+      "pattern": "salt · salt: not in the 5 brands shown · punctuation in brand, no strength",
+      "count": 13,
+      "examples": [
+        "\"acebrophylline 100 ek patta\" -> AB-Resp Tablet",
+        "\"cetirizine 10 ek patta\" -> Incid-L Tablet",
+        "\"rabeprazole 20 ek patta\" -> Rabvid-IV Injection"
+      ]
+    },
+    {
+      "pattern": "normal · asked, right medicine not among options · no strength",
+      "count": 13,
+      "examples": [
+        "\"Neepar do bottle\" -> Neepar Suspension",
+        "\"Rantac do bottle\" -> Rantac Syrup Mint",
+        "\"Cetrila do bottle\" -> Cetrila Syrup"
+      ]
+    },
+    {
+      "pattern": "mishear · asked, right medicine not among options · no strength",
+      "count": 13,
+      "examples": [
+        "\"veev do\" -> Weeva Lotion",
+        "\"cetril do bottle\" -> Cetrila Syrup",
+        "\"silenc do bottle\" -> Silence Expectorant"
+      ]
+    },
+    {
+      "pattern": "salt · salt: not in the 5 brands shown · multi-word brand, no strength",
+      "count": 12,
+      "examples": [
+        "\"budesonide 0.5 ek patta\" -> Budebest Nebuliser Suspension",
+        "\"paracetamol 500 ek patta\" -> Xykaa Rapid Tablet",
+        "\"paracetamol 1000 ek patta\" -> Galpara IV Infusion"
+      ]
+    }
+  ],
+  "overallNoSalt": {
+    "total": 16181,
+    "CORRECT": 9207,
+    "ASKED": 2571,
+    "NOTFOUND": 2382,
+    "WRONG": 2021,
+    "CORRECT%": 56.9,
+    "ASKED%": 15.9,
+    "NOTFOUND%": 14.7,
+    "WRONG%": 12.5,
+    "usable%": 72.8
+  }
+}

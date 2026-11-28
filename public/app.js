@@ -44,6 +44,12 @@
     spokenWarnings: new Set(), // ingredients already warned about out loud (once per bill)
     lastCheckKey: '',          // ids last sent to /api/check
     step: 'bill',              // "bill" (lines + total + Next) or "checkout" (payment, customer, tax, Save)
+    view: 'bill',              // the open tab: bill | stock | today | sheet
+    check: null,               // parchi check in progress: { reading, rows }
+    sheet: null,               // the voice sheet (Sheet tab)
+    sheetConfirmNew: false,    // "naya sheet" waits for a yes
+    sheetQuestions: [],        // "which Telma?" for sheet rows (kept apart from the bill's questions)
+    convertFrom: null,         // "Bill do": the quick sale (bill number) being turned into a customer bill
     queue: Promise.resolve()   // makes sure one utterance is finished before the next starts
   };
 
@@ -172,14 +178,14 @@
    * Speaking (speechSynthesis)
    * ================================================================ */
 
-  let voice = null;
+  let ttsVoice = null;
 
   // Prefer a Hindi (India) voice, then English (India), else the browser default.
   function pickVoice() {
     if (!window.speechSynthesis) return;
     const voices = window.speechSynthesis.getVoices() || [];
     const byLang = code => voices.find(v => (v.lang || '').replace('_', '-').toLowerCase() === code);
-    voice = byLang('hi-in') || voices.find(v => /^hi/i.test(v.lang || '')) || byLang('en-in') || null;
+    ttsVoice = byLang('hi-in') || voices.find(v => /^hi/i.test(v.lang || '')) || byLang('en-in') || null;
   }
   if (window.speechSynthesis) {
     pickVoice();
@@ -188,23 +194,35 @@
     }
   }
 
-  // Speak a short reply out loud — but never while the mic is listening.
-  function speak(text) {
-    if (!text || state.listening || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
-    window.speechSynthesis.cancel();
+  // Every spoken reply goes through one speaker (voice.js) with three modes: Normal speaks everything,
+  // Discreet keeps sensitive replies on screen only (with a beep), Silent speaks nothing.
+  const voiceOut = (window.PharmiVoice ? window.PharmiVoice : {
+    createVoice: () => ({ speak: () => ({}), beep: () => false, setMode: m => m, getMode: () => 'normal', setBeep: b => b, getBeep: () => true })
+  }).createVoice({
+    synth: window.speechSynthesis || null,
+    Utterance: window.SpeechSynthesisUtterance || null,
+    AudioContext: window.AudioContext || window.webkitAudioContext || null,
+    vibrate: navigator && typeof navigator.vibrate === 'function' ? ms => navigator.vibrate(ms) : null,
+    storage: (() => { try { return window.localStorage; } catch (e) { return null; } })(),
+    onSensitive: text => UI.showToast(text, 'private'),
+    isListening: () => state.listening,
     // "₹267.54" is read better as "267.54 rupaye".
-    const spoken = text.replace(/₹\s?([\d,]+(\.\d+)?)/g, (m, n) => n.replace(/,/g, '') + (UI.getLang() === 'en' ? ' rupees' : ' rupaye'));
-    const u = new window.SpeechSynthesisUtterance(spoken);
-    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'hi-IN';
-    u.rate = 1.0;
-    window.speechSynthesis.speak(u);
-  }
+    prepare: text => text.replace(/₹\s?([\d,]+(\.\d+)?)/g, (m, n) => n.replace(/,/g, '') + (UI.getLang() === 'en' ? ' rupees' : ' rupaye')),
+    configure: u => { if (ttsVoice) { u.voice = ttsVoice; u.lang = ttsVoice.lang; } else u.lang = 'hi-IN'; u.rate = 1.0; }
+  });
+
+  // A reply part that must not be spoken in Discreet mode (expiry, udhaar, stock counts, same-salt
+  // suggestions, sales, rates, double-dose warnings, customer and doctor names).
+  const secret = text => ({ text, sensitive: true });
 
   // Show a reply in the caption above the mic and speak it (quiet = show only).
-  function say(text, quiet) {
-    $('reply').textContent = text || '';
+  // input: text, or a list of parts ("text" or { text, sensitive }). sensitive: the whole text is sensitive.
+  function say(input, quiet, sensitive) {
+    const parts = (Array.isArray(input) ? input : [{ text: input, sensitive: !!sensitive }])
+      .map(x => (typeof x === 'string' ? { text: x } : x)).filter(x => x && x.text);
+    $('reply').textContent = parts.map(x => x.text).join(' ');
     showCaption();
-    if (!quiet) speak(text);
+    if (!quiet && parts.length) voiceOut.speak(parts);
   }
 
   // Show what was heard (live or final) in the caption above the mic.
@@ -298,8 +316,10 @@
     setCustomer('');
     clearInsights();
     state.step = 'bill';
+    state.convertFrom = null;
     expandedKey = cheaperKey = doseEditKey = null;
     warnOpen = false;
+    if (autoSave) autoSave.reset();
     render();
   }
 
@@ -324,7 +344,9 @@
   function renderSteps() {
     if (!state.lines.length && state.step === 'checkout') state.step = 'bill';
     const saved = !!state.saved;
-    $('bill-card').hidden = saved || state.step !== 'bill';
+    const counter = counterActive();
+    $('counter-card').hidden = saved || !counter;
+    $('bill-card').hidden = saved || state.step !== 'bill' || counter;
     $('checkout').hidden = saved || state.step !== 'checkout';
     $('saved').hidden = !saved;
     const view = $('view-bill');
@@ -354,6 +376,7 @@
       if (line.item.pack === 'strip') return t('askQtyStrip', { name });
       return t('askQty', { name });
     }
+    if (q.company) return t(q.company.bare ? 'companyAsk' : 'companyStock', { name: q.company.name, n: q.company.inStock });
     if (q.salt) return t('saltChoose', { salt: q.salt.label });
     if (q.type === 'choose') {
       // "Azithral 250 or 500?" when the options differ only by strength; else "Which Azithral?".
@@ -370,14 +393,20 @@
   }
 
   // Remove one question.
-  function dropQuestion(q) { state.questions = state.questions.filter(x => x.id !== q.id); }
+  function dropQuestion(q) {
+    state.questions = state.questions.filter(x => x.id !== q.id);
+    state.sheetQuestions = state.sheetQuestions.filter(x => x.id !== q.id);
+  }
 
   // The chemist chose an option (by voice or by tapping): add it and learn the spoken name.
   async function chooseOption(q, item) {
     dropQuestion(q);
     if (q.target === 'stockin') return addStockInLine(item, q.segment, true);
+    if (q.target === 'check') { await resolveCheckRow(q.rowKey, item.id); await learnAlias(q.segment, item); return checkReply(); }
+    if (q.target === 'sheet') { await chooseSheetItem(q.rowKey, item); await learnAlias(q.segment, item); return 'done'; }
+    if (q.target === 'batch') { await answerBatch({ id: item.id }); return 'done'; }
     addFromSegment(item, q.segment, true);
-    if (!q.salt) await learnAlias(q.segment, item);   // a salt name is not a nickname for one brand
+    if (!q.salt && !q.company) await learnAlias(q.segment, item);   // a salt or company is not a nickname for one brand
   }
 
   // Remember "ajithral" -> Azithral 500 on the server, when the spoken name was not the brand itself.
@@ -406,14 +435,15 @@
     if (q.type === 'doctor' || q.type === 'customer') return answerPersonQuestion(q, text);
     // choose / notfound
     if (/^(skip|chhodo|chodo|chhodein|chhodiye|rehne do|jane do)$/.test(P.normalize(text))) {
+      if (q.target === 'check' || q.target === 'sheet') { await skipQuestion(q); return 'done'; }
       dropQuestion(q);
       return true;
     }
     const wantsCheapest = /\b(sasta|sasti|saste|cheap|cheaper|cheapest)\b/.test(P.normalize(text));
     const pick = wantsCheapest ? cheapestOf(q.options) : P.pickOption(text, q.options);
     if (!pick) return false;
-    await chooseOption(q, pick);
-    return true;
+    const done = await chooseOption(q, pick);
+    return done === 'done' ? 'done' : true;
   }
 
   /* ================================================================ *
@@ -463,8 +493,14 @@
   async function addSegments(segments) {
     state.focus = 'bill';
     state.step = 'bill';          // new medicines: show them on the Bill step
-    const [results, saltNames] = await Promise.all([Promise.all(segments.map(fetchMatch)), loadSaltNames()]);
-    for (let i = 0; i < segments.length; i++) await applyMatch(segments[i], results[i], saltNames);
+    const [results, saltNames] = await Promise.all([
+      Promise.all(segments.map(sg => (sg.spokenName ? fetchMatch(sg) : null))), loadSaltNames()]);
+    for (let i = 0; i < segments.length; i++) {
+      const sg = segments[i];
+      // "Cipla wala" with no medicine name: offer that company's medicines instead of "Could not find".
+      if (!sg.spokenName) { if (sg.company) await companyQuestion(sg.company, sg.maker, true); continue; }
+      await applyMatch(sg, results[i], saltNames);
+    }
   }
 
   /* ================================================================ *
@@ -503,10 +539,20 @@
   }
 
   // Ask which brand, for a salt request like "Paracetamol 650".
+  // "Azithromycin 500 Cipla wala": only that company's brands (all brands if it has none).
   async function askSalt(segment, ingredient) {
     const strength = segment.strength || '';
-    const label = titleCase(ingredient) + (strength ? ' ' + strength : '');
-    const res = await api('/api/salt?q=' + encodeURIComponent(ingredient) + '&strength=' + encodeURIComponent(strength));
+    let label = titleCase(ingredient) + (strength ? ' ' + strength : '');
+    const query = '/api/salt?q=' + encodeURIComponent(ingredient) + '&strength=' + encodeURIComponent(strength);
+    let res = null;
+    if (segment.maker) {
+      res = await api(query + '&maker=' + encodeURIComponent(segment.maker));
+      const mine = res.status === 200 ? res.data.items || [] : [];
+      if (mine.length === 1) { addFromSegment(mine[0], segment, false); return; }   // just one: no need to ask
+      if (mine.length) label += ' · ' + segment.company;
+      else { UI.showToast(t('companyBrandNone', { company: segment.company, salt: label }), 'warn'); res = null; }
+    }
+    if (!res) res = await api(query);
     const items = res.status === 200 ? res.data.items || [] : [];
     if (!items.length) { UI.showToast(t('notFound', { name: label }), 'warn'); return; }
     state.questions.push({
@@ -514,6 +560,34 @@
       // "N brand hain" counts plain single-salt medicines, not every combination that contains it.
       salt: { name: ingredient, label, total: res.data.plainTotal || res.data.total || items.length }
     });
+  }
+
+  // A company's medicines in stock (top 20) as a choice question. bare = only the company was said
+  // ("Cipla wala" -> "Cipla ki dawai dikhaun?"); otherwise it was a stock question ("Cipla ka stock").
+  // Returns the question, or null when the company has nothing in stock.
+  async function companyQuestion(name, maker, bare) {
+    const res = await api('/api/company?maker=' + encodeURIComponent(maker) + '&limit=20');
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return null; }
+    if (!res.data.items.length) { say(t('companyNone', { name }), false, true); return null; }
+    state.questions = state.questions.filter(q => !q.company);       // one company list at a time
+    const q = {
+      id: nextQuestionId++, type: 'choose', options: res.data.items,
+      company: { name, bare, inStock: res.data.inStock },
+      segment: { spokenName: name, strength: '', qty: 1, unit: 'pack', qtyMissing: true, raw: name }
+    };
+    state.questions.unshift(q);
+    return q;
+  }
+
+  // "Cipla ka stock" / "Cipla wala": show the list and say the question.
+  async function showCompany(query) {
+    if (state.saved) resetBill();
+    state.info = null;
+    state.focus = 'bill';
+    state.step = 'bill';
+    const q = await companyQuestion(query.company, query.maker, query.bare);
+    render();
+    if (q) say(spokenPrompt(q), false, !query.bare);   // "Cipla: 1988 medicines in stock" is a stock count
   }
 
   // What is said out loud for a question (salt questions also say how many brands and the cheapest).
@@ -538,7 +612,7 @@
     if (!line) return say(t('billEmpty'));
     await loadSubs(line);
     const sub = line.subs && line.subs[0];
-    if (!sub) { render(); return say(t('noCheaper')); }
+    if (!sub) { render(); return say(t('noCheaper'), false, true); }
     const before = lineAmount(line);
     const { saves, per, saltKey, ...item } = sub;   // keep only the stock item fields
     // Keep the same number of tablets: 2 strips of 15 -> 3 strips of 10.
@@ -553,7 +627,7 @@
     if (twin) { twin.qty = round2(twin.qty + line.qty); removeLine(line.key); }
     await refreshInsights();
     render();
-    return say(t('swapped', { name: displayName(item), saves: money(saved) }));
+    return say(t('swapped', { name: displayName(item), saves: money(saved) }), false, true);
   }
 
   // After any change: load cheaper options for new lines and re-check for double doses.
@@ -633,10 +707,14 @@
       lines: state.lines.map(l => ({ id: l.item.id, qty: l.qty, unit: l.unit, dosage: l.dosage || null })),
       customer: state.customer, doctor: state.doctor, paymentMode: state.paymentMode, discount: state.discount
     };
-    const res = await api('/api/bills', { method: 'POST', body });
+    // "Bill do" on a quick sale: the same sale becomes this bill (the server gives its stock back first).
+    const res = state.convertFrom
+      ? await api('/api/bills/' + encodeURIComponent(state.convertFrom) + '/convert', { method: 'POST', body })
+      : await api('/api/bills', { method: 'POST', body });
 
-    if (res.status === 201) {
+    if (res.status === 201 || (state.convertFrom && res.status === 200)) {
       const bill = res.data;
+      state.convertFrom = null;
       state.saved = bill;
       state.lines = [];
       state.questions = [];
@@ -647,12 +725,13 @@
       $('btn-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent(whatsappText(bill));
       showSavedInvoice(bill);
       stockDirty = true;
-      return say(t('savedSay', { total: money(bill.total) }) + (bill.paymentMode === 'udhaar' ? '. ' + t('udhaarWritten', { name: bill.customer }) : ''));
+      return say([t('savedSay', { total: money(bill.total) }) + (bill.paymentMode === 'udhaar' ? '.' : '')]
+        .concat(bill.paymentMode === 'udhaar' ? [secret(t('udhaarWritten', { name: bill.customer }))] : []));
     }
     if (res.status === 409) {
       // Not enough stock: say what the server said and keep the bill so it can be fixed.
       UI.showToast(res.data.error, 'warn');
-      return say(res.data.error);
+      return say(res.data.error, false, true);                 // says how much stock is left
     }
     // Any other failure: the bill stays exactly as it is, so nothing is lost.
     UI.showToast(t('saveFailed'), 'error');
@@ -694,10 +773,20 @@
       const n = state.lines.length;
       text = t(n === 1 ? 'summaryOne' : 'summary', { n, total: money(billTotal()) });
     }
+    // The counter says only the total ("do sau sadsath"); questions are still asked.
+    if (counterActive() && !state.questions.length) autoSave.questionsCleared();
+    if (counterActive() && state.lines.length && !state.questions.length) {
+      say([counterTotalPart()]);
+      autoSave.totalShown();
+      return;
+    }
+    if (counterActive() && state.questions.length) autoSave.questionAsked();
     const fresh = state.warnings.filter(w => !state.spokenWarnings.has(w.ingredient));
     fresh.forEach(w => state.spokenWarnings.add(w.ingredient));
-    const all = [typeof lead === 'string' ? lead : ''].concat([text], fresh.map(warningText)).filter(Boolean).join(' ');
-    say(all, !all);
+    // lead: text or parts (a doctor's name is sensitive); double-dose warnings are sensitive.
+    const leadParts = Array.isArray(lead) ? lead : (typeof lead === 'string' && lead ? [{ text: lead }] : []);
+    const parts = leadParts.concat(text ? [{ text }] : [], fresh.map(w => secret(warningText(w))));
+    say(parts, !parts.length);
   }
 
   /* ================================================================ *
@@ -710,9 +799,50 @@
   }
 
   async function processText(raw) {
-    const text = String(raw == null ? '' : raw).trim();
+    let text = String(raw == null ? '' : raw).trim();
     if (!text) return;
     showHeard(text);
+
+    // "chup raho" / "dheere bolo" / "awaaz chalu": voice-reply mode, never an order.
+    const voiceMode = P.detectVoiceMode(text);
+    if (voiceMode) return setVoiceMode(voiceMode, 'voice');
+
+    // On the Sheet tab every utterance is a purchase row or a sheet command.
+    if (state.view === 'sheet') return processSheet(text);
+
+    // Parchi check: start any time; while a check is open, its own commands and the medicines read out.
+    const check = P.detectCheck(text);
+    if (check && check.type === 'start') return startCheck(check.rest);
+    if (state.check) {
+      const pendingCheck = state.questions[0] && state.questions[0].target === 'check' ? state.questions[0] : null;
+      if (check && check.type === 'end') return endCheck();
+      if (check && check.type === 'toBill') return checkToBill();
+      if (check && check.type === 'remove' && removeCheckRow(check.name)) return;
+      if (pendingCheck) {
+        const answered = await answerQuestion(pendingCheck, text);
+        if (answered) return;
+      }
+      if (state.check.reading && !P.detectCommand(text) && !P.detectQuery(text)) return addCheckItems(text);
+    }
+
+    // "Kitna hua?" counter: "agla" saves this sale; "Dolo hatao" removes a line; "aur …" adds to it;
+    // a new order 6 s or more after the total first saves the current sale (no confirm step).
+    if (counterActive()) {
+      const cc = P.detectCounter(text);
+      if (cc && cc.type === 'next') return counterNext();
+      if (P.detectCommand(text) === 'confirm') return counterNext();
+      if (cc && cc.type === 'remove') {
+        const line = lineByName(cc.name);
+        if (!line) return say(t('notFound', { name: cc.name }));
+        removeLine(line.key);
+        return finishReply();
+      }
+      if (cc && cc.type === 'add') text = cc.rest;
+      const newOrder = !cc && !P.detectCommand(text) && !P.detectQuery(text) && !P.detectRepeat(text) &&
+        !P.detectStockIn(text) && !P.detectNewItem(text) && P.parse(text).length > 0;
+      if (newOrder) await autoSave.beforeOrder(false);
+    }
+
     const cmd = P.detectCommand(text);
     const repeatName = cmd ? null : P.detectRepeat(text);
     const query = cmd || repeatName ? null : P.detectQuery(text);
@@ -763,32 +893,32 @@
       return finishReply();
     }
     // Doctor, discount and payment can be said anywhere in the order; take them out first.
-    const notes = [];
+    const notes = [];                                   // reply parts; a doctor's name is sensitive
     const doctor = P.detectDoctor(orderText);
-    if (doctor) { setDoctor(doctor.name); orderText = doctor.rest; notes.push(doctor.name); }
+    if (doctor) { setDoctor(doctor.name); orderText = doctor.rest; notes.push(secret(doctor.name + '.')); }
     const discount = P.detectDiscount(orderText);
     if (discount) {
       orderText = discount.rest;
       const ok = setDiscount(discount.type, discount.value);
-      notes.push(ok ? t('discountSet', { text: discountLabel() }) : t('discountBad'));
+      notes.push({ text: (ok ? t('discountSet', { text: discountLabel() }) : t('discountBad')) + '.' });
     }
     const payment = P.detectPayment(orderText);
-    if (payment) { state.paymentMode = payment.mode; orderText = payment.rest; notes.push(t('pay_' + payment.mode)); }
+    if (payment) { state.paymentMode = payment.mode; orderText = payment.rest; notes.push({ text: t('pay_' + payment.mode) + '.' }); }
     const customer = P.detectCustomer(orderText);
     if (customer) {
       setCustomer(customer.name);
       orderText = customer.rest;
-      if (!P.parse(orderText).length && !notes.length) { render(); return say(t('customerSet', { name: customer.name })); }
+      if (!P.parse(orderText).length && !notes.length) { render(); return say(t('customerSet', { name: customer.name }), false, true); }
     }
     const segments = P.parse(orderText);
     // Only a doctor / discount / payment was said: confirm it and read the new total.
-    if (!segments.length && notes.length) return finishReply(notes.join('. ') + '.');
+    if (!segments.length && notes.length) return finishReply(notes);
     if (!segments.length) {
       // Not understood: repeat the pending question, or say so.
       return say(q ? spokenPrompt(q) : t('notUnderstood'));
     }
     await addSegments(segments);
-    await finishReply(notes.length ? notes.join('. ') + '.' : '');
+    await finishReply(notes);
   }
 
   /* ================================================================ *
@@ -950,7 +1080,7 @@
   // Load a customer's last bill into the current bill.
   async function repeatOrder(name) {
     const res = await api('/api/customers/last?name=' + encodeURIComponent(name));
-    if (res.status === 404) return say(t('noLastBill', { name }));
+    if (res.status === 404) return say(t('noLastBill', { name }), false, true);
     if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
     const bill = res.data;
     if (state.saved) resetBill();
@@ -969,11 +1099,13 @@
     render();
     let text = t('repeatSay', { name: state.customer, list: parts.join(', '), total: money(billTotal()) });
     if (missing.length) text += ' ' + t('repeatOut', { names: missing.join(', ') });
-    return say(text);
+    return say(text, false, true);                         // a customer's name and what they buy
   }
 
   // Answer a question about the shop out loud (and on screen).
   async function answerQuery(query) {
+    if (query.type === 'batch') return answerBatch({ spokenName: query.name, strength: query.strength });
+    if (query.type === 'company') return showCompany(query);
     if (query.type === 'stock') {
       const qs = 'q=' + encodeURIComponent(query.name) + '&strength=' + encodeURIComponent(query.strength || '');
       const res = await api('/api/match?' + qs);
@@ -1023,10 +1155,11 @@
   }
 
   // Speak an answer; a full list (if any) is shown in a panel above the bill.
+  // Answers about the shop (stock, sales, low stock, udhaar, expiry) are all sensitive.
   function showInfo(title, rows, spoken) {
     state.info = rows.length ? { title, rows } : null;
     render();
-    say(spoken);
+    say(spoken, false, true);
   }
 
   // Packs a line takes from stock (tablets are converted to packs).
@@ -1115,7 +1248,7 @@
     stockDirty = true;
     render();
     UI.showToast(t('stockInSaved', { no: res.data.purchaseNo }), 'ok');
-    return say(t('stockInDone', { list: said.join(', ') }));
+    return say(t('stockInDone', { list: said.join(', ') }), false, true);   // stock counts
   }
 
   // Draw the green stock-in card: item, +qty, batch, expiry, price, remove.
@@ -1886,6 +2019,7 @@
     area.appendChild(buildInvoice(state.saved));
     const slip = buildSlip(state.saved);
     if (slip) area.appendChild(slip);
+    if (micCtl) micCtl.stop('dialog');
     if (typeof window.print === 'function') window.print();
     return say(t('printing'), true);
   }
@@ -1936,7 +2070,14 @@
       stockIn: state.stockIn.map(l => ({ id: l.item.id, name: displayName(l.item), qty: l.qty, unit: l.unit, batch: l.batch, expiry: l.expiry, price: l.price })),
       newItem: state.newItem ? Object.assign({}, state.newItem, { existing: state.newItem.existing ? state.newItem.existing.id : null }) : null,
       info: state.info,
-      outOfStock: state.lines.filter(l => packsNeeded(l) > l.item.stock).map(l => displayName(l.item))
+      outOfStock: state.lines.filter(l => packsNeeded(l) > l.item.stock).map(l => displayName(l.item)),
+      voiceMode: voiceOut.getMode(),
+      check: state.check ? { reading: state.check.reading, rows: state.check.rows.map(r => ({ spoken: r.spokenName, status: r.status,
+        name: r.availability && r.availability.name, level: r.availability && r.availability.status,
+        give: r.availability && r.availability.give, alternatives: r.availability ? r.availability.alternatives.map(a => a.name) : [],
+        chosenAlt: r.chosenAlt && r.chosenAlt.name })) } : null,
+      sheet: state.sheet ? { id: state.sheet.id, title: state.sheet.title, addedToStock: state.sheet.addedToStock,
+        rows: state.sheet.rows.map(({ key, ...r }) => r) } : null
     };
   }
 
@@ -1952,6 +2093,8 @@
     renderQuestions();
     renderStockIn();
     renderNewItem();
+    renderCheck();
+    renderCounter();
     renderPeople();
     // A new question appeared: bring it into view.
     const box = $('questions');
@@ -1988,6 +2131,12 @@
     clear(list);
     const has = state.lines.length > 0;
     $('bill-empty').hidden = has;
+    // Nothing on the screen yet (no lines, questions, answers or cards): the centred empty look.
+    const view = $('view-bill');
+    if (view && view.dataset) {
+      view.dataset.empty = !has && !state.questions.length && !state.info && !state.stockIn.length &&
+        !state.newItem && !state.saved && !state.check ? '1' : '';
+    }
     $('bill-foot').hidden = !has;
     const keys = new Set(state.lines.map(l => l.key));
     if (!keys.has(expandedKey)) expandedKey = null;
@@ -2113,6 +2262,9 @@
   function renderQuestions() {
     const box = $('questions');
     clear(box);
+    const sheetBox = $('sheet-questions');
+    if (sheetBox) clear(sheetBox);
+    if (sheetBox && state.sheetConfirmNew) sheetBox.appendChild(newSheetConfirmCard());
     if (state.info) {
       const card = el('div', 'info-card');
       const head = el('div', 'info-head');
@@ -2126,8 +2278,9 @@
       card.appendChild(list);
       box.appendChild(card);
     }
-    state.questions.forEach(q => {
+    state.questions.concat(state.sheetQuestions).forEach(q => {
       const card = el('div', 'question');
+      const into = q.target === 'sheet' && sheetBox ? sheetBox : box;
       card.appendChild(el('p', 'question-text', promptFor(q)));
       const opts = el('div', 'question-options');
 
@@ -2154,9 +2307,14 @@
         });
       } else {
         q.options.forEach(item => {
-          const b = button('choice choice-item', null, async () => { await chooseOption(q, item); return finishReply(); });
+          const b = button('choice choice-item', null, async () => {
+            const done = await chooseOption(q, item);
+            if (done !== 'done') return finishReply();
+          });
           b.appendChild(el('span', 'choice-name', displayName(item)));
-          const details = (q.salt
+          const details = (q.company || q.target === 'check'
+            ? [packLabel(item), money(item.price), item.stock > 0 ? `${formatQty(item.stock)} ${t('inStock')}` : t('outOfStock')]
+            : q.salt
             ? [packLabel(item), money(item.price),
                item.stock > 0 ? `${formatQty(item.stock)} ${t('inStock')}` : t('outOfStock'),
                item === cheapestOf(q.options) ? t('cheapestTag') : '']
@@ -2164,92 +2322,69 @@
           b.appendChild(el('span', 'choice-meta', details));
           opts.appendChild(b);
         });
-        opts.appendChild(button('choice choice-skip', t('skip'), () => { dropQuestion(q); return finishReply(); }));
+        opts.appendChild(button('choice choice-skip', t('skip'), () => {
+          if (q.target === 'check' || q.target === 'sheet') return skipQuestion(q);
+          dropQuestion(q);
+          return finishReply();
+        }));
       }
       card.appendChild(opts);
-      box.appendChild(card);
+      into.appendChild(card);
     });
   }
 
   /* ================================================================ *
-   * Microphone: press and hold to speak
+   * Microphone: tap to start, tap to stop (or hold to talk) — mic.js does the timing
    * ================================================================ */
 
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const micMode = () => (pref('micMode', 'tap') === 'hold' ? 'hold' : 'tap');
 
-  // Turn the listening look on or off.
-  function setMicUI(on) {
-    $('mic').classList.toggle('listening', on);
-    $('mic-label').textContent = on ? t('listening') : t('holdToSpeak');
-  }
+  // Listening only after a tap (or while held); stops by itself after a silence or the time limit.
+  const micCtl = window.PharmiMic && SpeechRec ? window.PharmiMic.createMic({
+    SpeechRec,
+    settings: () => ({ mode: micMode(), silenceMs: Number(pref('micSilence', '10')) * 1000, limitMs: Number(pref('micLimit', '60')) * 1000 }),
+    lang: () => (UI.getSpeechLang ? UI.getSpeechLang() : 'hi-IN'),
+    beforeStart: () => { if (window.speechSynthesis) window.speechSynthesis.cancel(); },   // never talk over the chemist
+    onLive: text => showHeard(text),
+    onState: st => {
+      state.listening = st.on;
+      setMicUI(st.on, st.limitMs);
+      if (st.on) { $('mic-blocked').hidden = true; voiceOut.beep('start'); }
+      else { voiceOut.beep('stop'); showCaption(); }
+    },
+    onText: text => handleText(text),
+    onError: code => {
+      if (code === 'no-speech') return say(t('noSpeech'));
+      if (code === 'not-allowed' || code === 'service-not-allowed') { $('mic-blocked').hidden = false; return; }
+      if (code !== 'aborted') UI.showToast(t('micError', { code }), 'error');
+    }
+  }) : null;
 
-  // Start listening (called on press).
-  function startListening() {
-    if (state.listening || !SpeechRec) return;
-    if (window.speechSynthesis) window.speechSynthesis.cancel();   // never talk over the chemist
-
-    const rec = new SpeechRec();
-    rec.lang = UI.getSpeechLang ? UI.getSpeechLang() : ($('speech-lang').value || 'hi-IN');
-    rec.interimResults = true;
-    rec.continuous = true;          // keep listening through short pauses while the button is held
-    rec.maxAlternatives = 1;
-
-    let finals = [];                // final pieces of text
-    let interim = '';
-    let errorCode = null;
-
-    rec.onresult = e => {
-      finals = [];
-      interim = '';
-      for (let i = 0; i < e.results.length; i++) {
-        const r = e.results[i];
-        const piece = r[0].transcript.trim();
-        if (!r.isFinal) { interim += ' ' + piece; continue; }
-        // Some Android builds repeat earlier text in each new final result: keep the longer one.
-        const last = finals[finals.length - 1];
-        if (last && piece.toLowerCase().startsWith(last.toLowerCase())) finals[finals.length - 1] = piece;
-        else if (piece) finals.push(piece);
+  // The listening look: pulsing ring, "Listening… tap to stop", and a thin ring counting down to the limit.
+  function setMicUI(on, limitMs) {
+    const mic = $('mic');
+    const tap = micMode() === 'tap';
+    mic.classList.toggle('listening', !!on);
+    const label = on ? t(tap ? 'listeningTap' : 'listening') : t(tap ? 'tapToSpeak' : 'holdToSpeak');
+    $('mic-label').textContent = label;
+    mic.setAttribute('aria-label', label);
+    mic.setAttribute('aria-pressed', String(!!on));
+    const ring = $('mic-ring');
+    if (ring) {
+      ring.classList.remove('counting');
+      if (on) {
+        ring.style.setProperty('--limit', (limitMs || 60000) + 'ms');
+        void ring.getBoundingClientRect();          // restart the countdown animation
+        ring.classList.add('counting');
       }
-      showHeard((finals.join(' ') + interim).trim());
-    };
-
-    rec.onerror = e => { errorCode = e.error; };
-
-    rec.onend = () => {
-      state.listening = false;
-      state.recognition = null;
-      setMicUI(false);
-      showCaption();                // start the 6 s fade now that the mic is released
-      if (errorCode === 'no-speech') return say(t('noSpeech'));
-      if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed') { $('mic-blocked').hidden = false; return; }
-      if (errorCode && errorCode !== 'aborted') return UI.showToast(t('micError', { code: errorCode }), 'error');
-      const text = (finals.join(' ') + interim).trim();
-      if (text) handleText(text);
-    };
-
-    try {
-      rec.start();
-    } catch (err) {
-      UI.showToast(t('micError', { code: err.message }), 'error');
-      return;
-    }
-    state.recognition = rec;
-    state.listening = true;
-    $('mic-blocked').hidden = true;     // permission may have been given since
-    setMicUI(true);
-  }
-
-  // Stop listening (called on release). The final text arrives in onend.
-  function stopListening() {
-    if (state.recognition) {
-      try { state.recognition.stop(); } catch (e) { /* already stopped */ }
     }
   }
 
-  // Wire up the mic button, or explain why voice is not available.
+  // Wire up the mic button and the keys, or explain why voice is not available.
   function setupMic() {
     const mic = $('mic');
-    if (!SpeechRec || !window.isSecureContext) {
+    if (!micCtl || !window.isSecureContext) {
       mic.hidden = true;
       $('mic-label').hidden = true;
       $('mic-unsupported').hidden = false;
@@ -2257,30 +2392,254 @@
       setTyping(true, false);
       return;
     }
+    setMicUI(false);
     mic.addEventListener('pointerdown', e => {
       if (e.button !== undefined && e.button !== 0) return;   // left button / touch only
       e.preventDefault();                                     // no text selection or focus jump
-      startListening();
+      if (micMode() === 'hold') micCtl.press();
     });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(type => mic.addEventListener(type, stopListening));
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(type => mic.addEventListener(type, () => { if (micMode() === 'hold') micCtl.release(); }));
+    // Tap mode: one click toggles (a tap, a screen reader, or Space / Enter on the focused mic button).
+    mic.addEventListener('click', () => { if (micMode() === 'tap') micCtl.toggle(); });
     mic.addEventListener('contextmenu', e => e.preventDefault());   // no long-press menu on mobile
     mic.addEventListener('selectstart', e => e.preventDefault());
 
-    // Keyboard: hold Space while the mic is focused.
-    mic.addEventListener('keydown', e => {
-      if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); if (!e.repeat) startListening(); }
-    });
-    mic.addEventListener('keyup', e => {
-      if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); stopListening(); }
-    });
-    mic.addEventListener('blur', stopListening);
+    // Space / Enter (when nothing else wants them) and Bluetooth remote keys toggle the mic on the Bill and Sheet tabs.
+    const typing = el => !!el && el !== document.body && el !== mic &&
+      (/^(INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY)$/.test(el.tagName) || el.isContentEditable);
+    const handleKey = phase => e => {
+      if (state.view !== 'bill' && state.view !== 'sheet') return;
+      if (!window.PharmiMic.isToggleKey(e)) return;
+      if (!window.PharmiMic.isRemoteKey(e) && typing(document.activeElement)) return;
+      // Space / Enter on the focused mic button in tap mode: its own click toggles (no double toggle).
+      if (micMode() === 'tap' && document.activeElement === mic && !window.PharmiMic.isRemoteKey(e)) return;
+      if (micCtl.key(e, phase)) e.preventDefault();
+    };
+    document.addEventListener('keydown', handleKey('down'));
+    document.addEventListener('keyup', handleKey('up'));
+
+    // Privacy: stop when the app goes to the background, a dialog opens or the window loses focus.
+    document.addEventListener('visibilitychange', () => { if (document.hidden) micCtl.stop('hidden'); });
+    window.addEventListener('blur', () => micCtl.stop('dialog'));
+    ['lang-btn', 'voice-btn'].forEach(id => { const b = $(id); if (b) b.addEventListener('click', () => micCtl.stop('dialog')); });
   }
 
   /* ================================================================ *
-   * First load, sample order, demo shop details
+   * "Kitna hua?" counter: the total while the chemist calculates; sales save themselves
    * ================================================================ */
 
-  const SAMPLE_ORDER = 'Dolo 650 do patta, Pan-D ek strip, Ajithral ek patta';
+  // Settings kept on this device (Settings card): main screen, auto-save seconds, rounding, mic.
+  const PREFS = { mainScreen: 'counter', autoSaveSec: '60', round: '1', micMode: 'tap', micSilence: '10', micLimit: '60' };
+  function pref(key, fallback) {
+    try { const v = window.localStorage.getItem('pharmi_' + key); return v === null ? (fallback !== undefined ? fallback : PREFS[key]) : v; }
+    catch (e) { return fallback !== undefined ? fallback : PREFS[key]; }
+  }
+  function setPref(key, value) { try { window.localStorage.setItem('pharmi_' + key, String(value)); } catch (e) { /* storage blocked */ } }
+
+  // The counter is the main screen unless Settings say "Bill"; a "Bill do" conversion uses the bill screens.
+  const counterActive = () => pref('mainScreen') !== 'bill' && state.view !== 'sheet' && !state.saved &&
+    state.step === 'bill' && !state.convertFrom && !state.check;
+
+  // Exact sum of the lines; the shown total (nearest ₹1, or paise with "none"); the rounded one (₹5 / ₹10).
+  function counterTotals() {
+    const exact = state.lines.reduce((a, l) => a + lineAmount(l), 0);
+    const mode = pref('round');
+    const C = window.PharmiCounter;
+    const shown = C ? C.roundTotal(exact, mode === 'none' ? 'none' : '1') : exact;
+    const rounded = C ? C.roundTotal(exact, mode) : exact;
+    return { exact, shown, rounded, approx: (mode === '5' || mode === '10') && rounded !== shown };
+  }
+  const rupees = n => '₹' + (Number.isInteger(n) ? n.toLocaleString('en-IN') : n.toFixed(2));
+
+  // "₹267" on screen, "दो सौ सड़सठ" aloud (the total is not sensitive).
+  function counterTotalPart() {
+    const tot = counterTotals();
+    const amount = tot.approx ? tot.rounded : Math.round(tot.shown);
+    const lang = UI.getLang();
+    const words = window.PharmiCounter ? window.PharmiCounter.numberWords(amount, lang === 'hinglish' ? 'hi' : lang) : String(amount);
+    return { text: (tot.approx ? '≈ ' : '') + rupees(tot.approx ? tot.rounded : tot.shown), speech: lang === 'en' ? amount + ' rupees' : words };
+  }
+
+  // An item whose stock left is only expired: never auto-saved (the red warning waits for the chemist).
+  function sellableOf(item) {
+    const now = Date.now();
+    const batches = Array.isArray(item.batches) ? item.batches : (item.stock > 0 ? [{ expiry: item.expiry, qty: item.stock }] : []);
+    return batches.filter(b => {
+      const m = /^(\d{4})-(\d{1,2})/.exec(b.expiry || '');
+      return !m || new Date(+m[1], +m[2], 0).getTime() >= now - 86400000;
+    }).reduce((a, b) => a + (Number(b.qty) || 0), 0);
+  }
+  const expiredLines = () => state.lines.filter(l => packsNeeded(l) > sellableOf(l.item) + 1e-9 && l.item.stock >= packsNeeded(l));
+
+  // Saves a quick sale when the counter rules say so (public/counter.js).
+  const autoSave = window.PharmiCounter ? window.PharmiCounter.createAutoSave({
+    settings: () => { const ms = Number(pref('autoSaveSec')) * 1000 || 60000; return { idleMs: ms, pendingMs: ms }; },
+    status: () => ({ lines: counterActive() ? state.lines.length : 0, pending: state.questions.length, expired: expiredLines().length }),
+    // From the inactivity timer the save waits its turn behind anything being said; otherwise it runs at once.
+    save: opts => (opts.reason === 'idle' ? enqueue(() => saveQuick(opts)) : saveQuick(opts)),
+    onBlocked: reason => { if (reason === 'expired') render(); }
+  }) : null;
+
+  let lastLinesKey = '';
+  // Draw the counter: big total, small lines, red expired warning, top-seller chips.
+  function renderCounter() {
+    const card = $('counter-card');
+    if (!card) return;
+    renderModeLabels();
+    const active = counterActive();
+    const key = state.lines.map(l => l.item.id + ':' + l.qty + ':' + l.unit).join('|');
+    if (active && autoSave && key !== lastLinesKey) { if (state.lines.length) autoSave.changed(); }
+    lastLinesKey = key;
+    if (!active) return;
+    const tot = counterTotals();
+    $('counter-total').textContent = rupees(tot.shown);
+    $('counter-approx').hidden = !tot.approx;
+    $('counter-approx').textContent = '≈ ' + rupees(tot.rounded);
+    const list = $('counter-lines');
+    clear(list);
+    const expired = expiredLines();
+    state.lines.forEach(line => {
+      const bad = expired.includes(line);
+      const li = el('li', bad ? 'counter-line expired' : 'counter-line');
+      li.appendChild(el('span', 'cl-name', displayName(line.item)));
+      li.appendChild(el('span', 'cl-qty', '× ' + formatQty(line.qty) + (line.unit === 'tab' ? ' ' + t('tablet') : '')));
+      li.appendChild(el('span', 'cl-amount', money(lineAmount(line))));
+      const x = button('cl-remove', '×', () => { removeLine(line.key); return finishReply(); });
+      x.setAttribute('aria-label', t('removeItem', { name: displayName(line.item) }));
+      li.appendChild(x);
+      list.appendChild(li);
+    });
+    const warn = $('counter-expired');
+    warn.hidden = !expired.length;
+    warn.textContent = expired.length ? '🔴 ' + t('counterExpired', { names: expired.map(l => shortName(l.item)).join(', ') }) : '';
+    const dose = $('counter-warn');
+    dose.hidden = !state.warnings.length || !state.lines.length;
+    dose.textContent = state.warnings.length ? '⚠️ ' + state.warnings.map(warningText).join(' · ') : '';
+    $('counter-empty').hidden = state.lines.length > 0;
+    $('btn-counter-next').disabled = !state.lines.length;
+    $('btn-counter-bill').disabled = !state.lines.length;
+  }
+
+  // First tab and screen title: "Total" / "Kitna hua?" / "कितना हुआ?" on the counter, else "Bill".
+  function renderModeLabels() {
+    const tab = $('tab-bill-label');
+    if (tab) tab.textContent = t(pref('mainScreen') === 'bill' ? 'tabBill' : 'tabCounter');
+    const title = $('counter-title');
+    if (title) title.textContent = t('tabCounter');
+  }
+
+  // Top sellers as one-tap chips (the server counts what sold most).
+  async function loadTopSellers() {
+    const box = $('counter-chips');
+    if (!box) return;
+    const res = await api('/api/top-sellers?limit=8');
+    clear(box);
+    (res.status === 200 ? res.data.items : []).forEach(({ item }) => {
+      const b = button('top-chip', shortName(item), () => { addLine(item, 1, 'pack'); return finishReply(); });
+      b.setAttribute('aria-label', t('addOne', { name: displayName(item) }));
+      box.appendChild(b);
+    });
+  }
+
+  // "Agla" / "next" / "ho gaya" / the "Agla customer" button: save this sale now.
+  async function counterNext() {
+    if (!state.lines.length) { render(); return say(t('counterNothing')); }
+    if (state.questions.length) { render(); return say(spokenPrompt(state.questions[0])); }
+    if (expiredLines().length) { render(); return say(t('counterExpired', { names: expiredLines().map(l => shortName(l.item)).join(', ') }), false, true); }
+    await autoSave.next();
+  }
+
+  // Save the counter as a quick sale (type "quick", cash, no customer bill). skipPending: an unanswered
+  // question is dropped with its item ("1 item skipped"). Resolves to true when saved.
+  async function saveQuick(opts) {
+    if (!counterActive() || !state.lines.length) return false;
+    let skipped = 0;
+    if (opts && opts.skipPending && state.questions.length) {
+      skipped = state.questions.length;
+      const waiting = new Set(state.questions.filter(q => q.type === 'qty').map(q => q.lineKey));
+      state.lines = state.lines.filter(l => !waiting.has(l.key));
+      state.questions = [];
+    }
+    if (!state.lines.length) { render(); return false; }
+    const body = { type: 'quick', lines: state.lines.map(l => ({ id: l.item.id, qty: l.qty, unit: l.unit })) };
+    const res = await api('/api/bills', { method: 'POST', body });
+    if (res.status === 201) {
+      state.lines = [];
+      state.questions = [];
+      clearInsights();
+      expandedKey = cheaperKey = doseEditKey = null;
+      stockDirty = true;
+      render();
+      showSaleToast(res.data, skipped);
+      loadTopSellers();
+      if (state.view === 'today') loadToday();
+      return true;
+    }
+    if (res.status === 409) { UI.showToast(res.data.error, 'warn'); render(); return false; }
+    UI.showToast(t('saveFailed'), 'error');
+    return false;
+  }
+
+  // "Saved ₹267 · Undo · Bill do" for 10 seconds.
+  let saleToastTimer = null;
+  function showSaleToast(bill, skipped) {
+    const box = $('sale-toast');
+    clear(box);
+    box.appendChild(el('span', 'sale-text', t('saleSaved', { total: rupees(bill.total) }) + (skipped ? ' · ' + t('itemsSkipped', { n: skipped }) : '')));
+    box.appendChild(button('sale-btn', t('undo'), () => undoSale(bill)));
+    box.appendChild(button('sale-btn', t('billDo'), () => billFromSale(bill)));
+    box.hidden = false;
+    clearTimeout(saleToastTimer);
+    saleToastTimer = setTimeout(() => { box.hidden = true; }, 10000);
+  }
+
+  // Undo: the sale is deleted and its stock goes back.
+  async function undoSale(bill) {
+    const res = await api('/api/bills/' + encodeURIComponent(bill.billNo), { method: 'DELETE' });
+    $('sale-toast').hidden = true;
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    stockDirty = true;
+    UI.showToast(t('saleUndone', { total: rupees(bill.total) }), 'ok');
+    loadTopSellers();
+    if (state.view === 'today') loadToday();
+  }
+
+  // "Bill do": the saved quick sale opens in Checkout as a customer bill (same sale; stock is not taken twice).
+  async function billFromSale(bill) {
+    $('sale-toast').hidden = true;
+    const items = await Promise.all(bill.lines.map(l => api('/api/stock/' + encodeURIComponent(l.id))));
+    resetBill();
+    bill.lines.forEach((l, i) => { if (items[i].status === 200) addLine(items[i].data, l.qty, l.unit || 'pack'); });
+    if (!state.lines.length) return;
+    state.convertFrom = bill.billNo;
+    state.step = 'checkout';
+    UI.setView('bill');
+    render();
+  }
+
+  // Settings: main screen, auto-save, rounding, mic mode, silence and time limit.
+  function setupCounterSettings() {
+    document.querySelectorAll('input[name="main-screen"]').forEach(r => {
+      r.checked = r.value === pref('mainScreen');
+      r.addEventListener('change', () => { if (r.checked) { setPref('mainScreen', r.value); autoSave.reset(); render(); } });
+    });
+    document.querySelectorAll('input[name="mic-mode"]').forEach(r => {
+      r.checked = r.value === micMode();
+      r.addEventListener('change', () => { if (r.checked) { if (micCtl) micCtl.stop('cancel'); setPref('micMode', r.value); setMicUI(false); } });
+    });
+    [['set-autosave', 'autoSaveSec'], ['set-round', 'round'], ['set-mic-silence', 'micSilence'], ['set-mic-limit', 'micLimit']].forEach(([id, key]) => {
+      const sel = $(id);
+      if (!sel) return;
+      sel.value = pref(key);
+      sel.addEventListener('change', () => { setPref(key, sel.value); render(); });
+    });
+  }
+
+  /* ================================================================ *
+   * First load, demo shop details  /* ================================================================ *
+   * First load, demo shop details
+   * ================================================================ */
+
   // "Load demo shop details": only name and address; licence, GSTIN and UPI stay for the shop to fill.
   const DEMO_SHOP = { shopName: 'Shivam Pharma', address: 'Tohana, Haryana' };
 
@@ -2312,6 +2671,739 @@
     if (run !== bootRun) return;
     $('boot-loading').hidden = true;
     $('boot-error').hidden = false;
+  }
+
+  /* ================================================================ *
+   * Voice privacy: Normal / Discreet / Silent (header button, voice commands, Settings)
+   * ================================================================ */
+
+  const MODE_ICON = { normal: '🔊', discreet: '🤫', silent: '🔇' };
+
+  // Switch the reply mode. how: "voice" (said), "cycle" / "menu" (header), "settings".
+  // Always confirmed on screen; spoken only when switching back to Normal by voice.
+  function setVoiceMode(mode, how) {
+    voiceOut.setMode(mode);
+    renderVoiceControls();
+    const msg = `${MODE_ICON[mode]} ${t('modeToast_' + mode)}`;
+    UI.showToast(msg, 'info');
+    if (how === 'voice' && mode === 'normal') say(t('modeSpoken_normal'));
+    else if (how === 'voice') say(msg, true);
+  }
+
+  function renderVoiceControls() {
+    const mode = voiceOut.getMode();
+    const btn = $('voice-btn');
+    if (btn) {
+      btn.dataset.mode = mode;
+      btn.setAttribute('aria-label', t('voiceBtn', { mode: t('mode_' + mode) }));
+      btn.title = t('voiceBtn', { mode: t('mode_' + mode) });
+    }
+    document.querySelectorAll('#voice-menu [data-voice-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.voiceMode === mode)));
+    document.querySelectorAll('input[name="voice-mode"]').forEach(r => { r.checked = r.value === mode; });
+    const beep = $('set-beep');
+    if (beep) beep.checked = voiceOut.getBeep();
+  }
+
+  // Header button: tap cycles Normal -> Discreet -> Silent; a long press (or right click) opens a small menu.
+  function setupVoiceControls() {
+    const btn = $('voice-btn'), menu = $('voice-menu');
+    if (btn && menu) {
+      let timer = null, longPressed = false;
+      const openMenu = open => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+      btn.addEventListener('pointerdown', () => {
+        longPressed = false;
+        clearTimeout(timer);
+        timer = setTimeout(() => { longPressed = true; openMenu(true); }, 550);
+      });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, () => clearTimeout(timer)));
+      btn.addEventListener('contextmenu', e => { e.preventDefault(); openMenu(true); longPressed = true; });
+      btn.addEventListener('click', () => {
+        if (longPressed) { longPressed = false; return; }
+        if (!menu.hidden) { openMenu(false); return; }
+        const modes = voiceOut.MODES || ['normal', 'discreet', 'silent'];
+        setVoiceMode(modes[(modes.indexOf(voiceOut.getMode()) + 1) % modes.length], 'cycle');
+      });
+      btn.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); openMenu(true); } });
+      menu.querySelectorAll('[data-voice-mode]').forEach(b => b.addEventListener('click', () => {
+        setVoiceMode(b.dataset.voiceMode, 'menu');
+        openMenu(false);
+        btn.focus();
+      }));
+      document.addEventListener('pointerdown', e => {
+        if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) openMenu(false);
+      });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { openMenu(false); btn.focus(); } });
+    }
+    document.querySelectorAll('input[name="voice-mode"]').forEach(r => r.addEventListener('change', () => {
+      if (r.checked) setVoiceMode(r.value, 'settings');
+    }));
+    const beep = $('set-beep');
+    if (beep) beep.addEventListener('change', () => { voiceOut.setBeep(beep.checked); if (beep.checked) voiceOut.beep('ok'); });
+    renderVoiceControls();
+  }
+
+  /* ================================================================ *
+   * Parchi check: read a prescription, see what is in stock, then bill it
+   * ================================================================ */
+
+  // state.check = { reading, rows: [{ key, spokenName, strength, qty, unit, status, availability, chosenAlt }] }
+  let nextCheckKey = 1;
+
+  async function startCheck(rest) {
+    if (state.saved) resetBill();
+    state.check = { reading: true, rows: [] };
+    state.questions = state.questions.filter(q => q.target !== 'check');
+    state.info = null;
+    state.step = 'bill';
+    if (rest) return addCheckItems(rest);
+    render();
+    return say(t('checkStartSay'));
+  }
+
+  // One utterance while reading: every medicine in it goes on the check list (not the bill).
+  async function addCheckItems(text) {
+    const segs = P.parse(text).filter(sg => sg.spokenName);
+    if (!segs.length) return say(t('notUnderstood'));
+    const res = await api('/api/check-availability', { method: 'POST', body: { items: segs.map(sg => ({
+      spokenName: sg.spokenName, strength: sg.strength, maker: sg.maker || '', company: sg.company || '',
+      qty: sg.qtyMissing ? null : sg.qty, unit: sg.unit })) } });
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    res.data.results.forEach((r, i) => {
+      const sg = segs[i];
+      const row = { key: nextCheckKey++, spokenName: sg.spokenName, strength: sg.strength, qty: sg.qtyMissing ? null : sg.qty,
+        unit: sg.unit, status: r.status, availability: r.availability || null, chosenAlt: null };
+      state.check.rows.push(row);
+      if (r.status === 'choose') {
+        const q = { id: nextQuestionId++, type: 'choose', target: 'check', rowKey: row.key, segment: sg, options: r.options };
+        if (r.salt) q.salt = { name: r.salt, label: titleCase(r.salt) + (sg.strength ? ' ' + sg.strength : ''), total: r.options.length };
+        state.questions.push(q);
+      }
+    });
+    render();
+    if (state.questions.length) return say(spokenPrompt(state.questions[0]));
+    return say(t('checkAddedSay', { n: segs.length }));
+  }
+
+  // A choice was made for a row: look its availability up by id.
+  async function resolveCheckRow(key, id) {
+    const row = state.check && state.check.rows.find(r => r.key === key);
+    if (!row) return;
+    const res = await api('/api/check-availability', { method: 'POST', body: { items: [{ id, qty: row.qty }] } });
+    if (res.status === 200 && res.data.results[0]) {
+      row.status = 'ok';
+      row.availability = res.data.results[0].availability;
+    }
+  }
+
+  // Skip a check / sheet question: the row stays "not found" (check) or becomes a new item (sheet).
+  async function skipQuestion(q) {
+    dropQuestion(q);
+    if (q.target === 'sheet') {
+      const row = state.sheet.rows.find(r => r.key === q.rowKey);
+      if (row) { row.isNew = true; row.itemId = ''; }
+      renderSheet();
+      scheduleSheetSave();
+      render();
+      return say(row ? sheetReadback(row) : t('sheetNext'));
+    }
+    const row = state.check && state.check.rows.find(r => r.key === q.rowKey);
+    if (row) row.status = 'notfound';
+    render();
+    return checkReply();
+  }
+
+  // After a choice: the next question, "next medicine?", or the summary once reading has ended.
+  function checkReply() {
+    render();
+    const next = state.questions.find(q => q.target === 'check');
+    if (next) { say(spokenPrompt(next)); return 'done'; }
+    if (state.check && state.check.reading) { say(t('checkNextSay')); return 'done'; }
+    sayCheckSummary();
+    return 'done';
+  }
+
+  // "Bas" / "ho gaya": reading is over; show and say the summary.
+  function endCheck() {
+    state.check.reading = false;
+    render();
+    const next = state.questions.find(q => q.target === 'check');
+    if (next) return say(spokenPrompt(next));
+    return sayCheckSummary();
+  }
+
+  const canGive = r => !!(r.availability && r.availability.sellable > 0);
+  function checkCounts() {
+    const rows = state.check ? state.check.rows : [];
+    const avail = rows.filter(canGive);
+    const soon = avail.filter(r => r.availability.give && r.availability.give.status === 'soon');
+    const out = rows.filter(r => !canGive(r) && r.status !== 'choose');
+    return { n: rows.length, ok: avail.length, soon: soon.length, out: out.length, avail, soonRows: soon, outRows: out };
+  }
+  const rowName = r => (r.availability ? shortName(r.availability) : titleCase(r.spokenName || ''));
+
+  // "Teen dawai hain. Pan-D ka batch 18 din mein expire hoga, wahi pehle dijiye. Ascoril khatam hai; same salt mein Ascoril Plus hai."
+  // The count is neutral; expiry, out-of-stock and same-salt details are sensitive.
+  function sayCheckSummary() {
+    const c = checkCounts();
+    const parts = [{ text: t('sayAvail', { n: numberWord(c.ok) }) }];
+    c.soonRows.forEach(r => parts.push(secret(t('sayExpSoon', { name: rowName(r), days: r.availability.give.daysLeft }))));
+    c.outRows.forEach(r => {
+      parts.push(secret(t(r.status === 'notfound' ? 'sayNotFound' : 'sayOut', { name: rowName(r) })));
+      const alt = r.availability && r.availability.alternatives[0];
+      if (alt) parts.push(secret(t('sayAlt', { alt: alt.name })));
+    });
+    return say(parts);
+  }
+
+  // "ek", "do", "teen" in Hinglish / Hindi; digits in English.
+  function numberWord(n) {
+    const words = SPOKEN_NUMBERS[UI.getLang()];
+    const w = words && n >= 1 && n <= 10 ? words[n] : String(n);
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }
+
+  // "Dolo mat do": take one medicine off the check. Returns true when one was removed.
+  function removeCheckRow(name) {
+    const key = P.phon(name);
+    let best = null, bestScore = 0.7;
+    state.check.rows.forEach(r => {
+      const sc = Math.max(P.similarity(key, P.phon(r.spokenName || '')), r.availability ? P.similarity(key, P.phon(r.availability.brand || '')) : 0);
+      if (sc > bestScore) { best = r; bestScore = sc; }
+    });
+    if (!best) return false;
+    state.check.rows = state.check.rows.filter(r => r !== best);
+    state.questions = state.questions.filter(q => !(q.target === 'check' && q.rowKey === best.key));
+    render();
+    say(t('checkRemoved', { name: rowName(best) }));
+    return true;
+  }
+
+  // "Bill bana do" / "sab de do": what can be given goes on the bill (the server takes the
+  // first-expiring batch); chosen same-salt medicines replace their row; the rest goes to "to order".
+  async function checkToBill() {
+    const pending = state.questions.find(q => q.target === 'check');
+    if (pending) { render(); return say(spokenPrompt(pending)); }
+    const plan = P.planCheckToBill(state.check.rows);
+    let added = 0;
+    for (const b of plan.bill) {
+      const res = await api('/api/stock/' + encodeURIComponent(b.id));
+      if (res.status === 200) { addLine(res.data, b.qty, b.unit); added++; }
+    }
+    if (plan.order.length) {
+      await api('/api/reorder', { method: 'POST', body: { items: plan.order.map(o => ({ ...o, customer: state.customer })) } });
+    }
+    state.check = null;
+    state.questions = state.questions.filter(q => q.target !== 'check');
+    const lead = [{ text: t('checkBilled', { n: added }) }];
+    if (plan.order.length) lead.push(secret(t('checkOrdered', { n: plan.order.length })));
+    return finishReply(lead);
+  }
+
+  // "Pan-D kaunsa batch pehle dena hai?" -> "Batch PD552, December 2026 expiry, pehle wahi dijiye."
+  async function answerBatch(x) {
+    const res = await api('/api/check-availability', { method: 'POST', body: { items: [x] } });
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    const r = res.data.results[0];
+    if (r.status === 'choose') {
+      const q = { id: nextQuestionId++, type: 'choose', target: 'batch', segment: { spokenName: x.spokenName, strength: x.strength || '' }, options: r.options };
+      state.questions.unshift(q);
+      render();
+      return say(spokenPrompt(q));
+    }
+    if (r.status !== 'ok') return say(t('notFound', { name: x.spokenName }));
+    const a = r.availability;
+    render();
+    if (!a.give) return say(t(a.status === 'expired' ? 'batchExpiredOnly' : 'batchNone', { name: shortName(a) }), false, true);
+    if (!a.give.expiry && !a.give.batch) return say(t('batchUnknown', { name: shortName(a) }), false, true);
+    const exp = a.give.expiry ? monthYearLong(a.give.expiry) : '';
+    return say(a.give.batch ? t('batchSay', { batch: a.give.batch, exp }) : t('batchSayNoCode', { exp }), false, true);
+  }
+
+  // "2026-12" -> "December 2026" (Hindi month names in Hindi).
+  function monthYearLong(expiry) {
+    const m = /^(\d{4})-(\d{1,2})/.exec(expiry || '');
+    if (!m) return expiry || '';
+    return new Date(+m[1], +m[2] - 1, 1).toLocaleDateString(UI.getLang() === 'hi' ? 'hi-IN' : 'en-IN', { month: 'long', year: 'numeric' });
+  }
+
+  const EXP_MARK = { expired: '🔴', soon: '🟠', watch: '🟡', ok: '✅', unknown: '' };
+
+  // The check card: summary, one row per medicine, same-salt alternatives, "Make bill".
+  function renderCheck() {
+    const card = $('check-card');
+    if (!card) return;
+    card.hidden = !state.check;
+    if (!state.check) return;
+    const c = checkCounts();
+    $('check-summary').textContent = t('checkSummary', { n: c.n, ok: c.ok, soon: c.soon, out: c.out });
+    $('check-hint').hidden = !state.check.reading;
+    const list = $('check-list');
+    clear(list);
+    state.check.rows.forEach(r => {
+      const a = r.availability;
+      const level = r.status === 'choose' && !a ? 'choose' : r.status === 'notfound' && !a ? 'notfound' : a.status;
+      const li = el('li', 'check-row check-' + level);
+      const top = el('div', 'check-top');
+      const name = el('div', 'check-name');
+      name.appendChild(el('span', 'check-title', a ? a.name : titleCase(r.spokenName || '')));
+      if (a && a.rx === true) { const rx = el('span', 'rx-tag', 'Rx'); rx.title = t('rxNeeded'); name.appendChild(rx); }
+      if (a && a.company) name.appendChild(el('span', 'check-company', a.company));
+      top.appendChild(name);
+      const unit = a ? unitWord(a, 'pack', a.sellable) : '';
+      const pill = level === 'in' ? `✅ ${formatQty(a.sellable)} ${unit}`
+        : level === 'low' ? `⚠️ ${t('statusLow', { n: formatQty(a.sellable) })}`
+        : level === 'expired' ? `❌ ${t('statusExpired')}`
+        : level === 'out' ? `❌ ${t('statusOut')}`
+        : level === 'choose' ? `… ${t('statusChoose')}` : `❓ ${t('statusNotFound')}`;
+      top.appendChild(el('span', 'status-pill pill-' + level, pill));
+      const rm = button('check-remove', '×', () => { removeCheckRow(r.spokenName || (a && a.brand) || ''); });
+      rm.setAttribute('aria-label', t('removeItem', { name: a ? a.name : r.spokenName }));
+      top.appendChild(rm);
+      li.appendChild(top);
+      if (a) {
+        const meta = el('div', 'check-meta');
+        if (a.give && (a.give.batch || a.give.expiry)) {
+          const g = a.give;
+          const days = g.daysLeft !== null ? ` (${t('daysLeft', { n: g.daysLeft })})` : '';
+          const text = (g.batch ? t('giveBatch', { batch: g.batch }) : t('giveNext')) + (g.expiry ? ` · ${t('exp')} ${monthYear(g.expiry)}${days}` : '');
+          meta.appendChild(el('span', 'give exp-' + g.status, `${EXP_MARK[g.status] || ''} ${text}`.trim()));
+        }
+        meta.appendChild(el('span', 'check-price', money(a.price)));
+        if (r.qty) meta.appendChild(el('span', 'check-qty', `× ${formatQty(r.qty)}`));
+        li.appendChild(meta);
+        const expired = a.batches.filter(b => b.status === 'expired');
+        if (expired.length) {
+          li.appendChild(el('div', 'check-expired', `🔴 ${t('expiredBatches')}: ` +
+            expired.map(b => `${b.batch || '—'} (${monthYear(b.expiry)}, ${formatQty(b.qty)})`).join(', ')));
+        }
+        if ((level === 'out' || level === 'expired') && a.alternatives.length) {
+          const alts = el('div', 'check-alts');
+          alts.appendChild(el('span', 'alts-label', t('sameSaltInStock')));
+          a.alternatives.forEach(alt => {
+            const chosen = r.chosenAlt && r.chosenAlt.id === alt.id;
+            const b = button('alt-chip' + (chosen ? ' chosen' : ''), null, () => {
+              r.chosenAlt = chosen ? null : alt;
+              render();
+            });
+            b.setAttribute('aria-pressed', String(chosen));
+            b.appendChild(el('span', 'alt-name', alt.name));
+            b.appendChild(el('span', 'alt-meta', `${t('sameSalt')} · ${formatQty(alt.stock)} ${t('inStock')} · ${money(alt.price)}`));
+            alts.appendChild(b);
+          });
+          if (r.chosenAlt) alts.appendChild(el('span', 'alt-note', t('sameSaltChosen', { name: r.chosenAlt.name })));
+          li.appendChild(alts);
+        }
+      }
+      list.appendChild(li);
+    });
+    $('btn-check-bill').disabled = !state.check.rows.length;
+  }
+
+  /* ================================================================ *
+   * Voice sheet: speak purchase rows, download Excel, add to stock
+   * ================================================================ */
+
+  // state.sheet = { id, title, supplier, rows: [row], addedToStock }; one row:
+  // { key, spoken, name, strength, itemId, isNew, company, maker, batch, expiry, qty, unit, unitWord, mrp, rate }
+  let nextRowKey = 1;
+  let sheetTimer = null;
+  let sheetSaving = Promise.resolve();
+  const SHEET_KEY = 'pharmi_sheetId';
+  const TAB_UNIT_RE = /^(tab|tabs|tablet|tablets|goli|goliyan|capsule|capsules|cap)$/;
+
+  function blankSheet() {
+    const date = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    return { id: '', title: t('purchaseTitle', { date }), supplier: '', rows: [], addedToStock: null };
+  }
+  function withKeys(sheet) {
+    sheet.rows = (sheet.rows || []).map(r => ({ ...r, key: nextRowKey++, spoken: r.spoken || r.name }));
+    return sheet;
+  }
+
+  async function loadSheet() {
+    let id = null;
+    try { id = window.localStorage.getItem(SHEET_KEY); } catch (e) { /* storage blocked */ }
+    state.sheet = blankSheet();
+    if (id) {
+      const res = await api('/api/sheets/' + encodeURIComponent(id));
+      if (res.status === 200) state.sheet = withKeys(res.data);
+    }
+    renderSheet();
+  }
+
+  function scheduleSheetSave() {
+    clearTimeout(sheetTimer);
+    sheetTimer = setTimeout(() => { saveSheetNow(); }, 800);
+  }
+  // Save the sheet (one save at a time, so a new sheet never gets two ids). Resolves to true when saved.
+  function saveSheetNow() {
+    clearTimeout(sheetTimer);
+    sheetSaving = sheetSaving.then(async () => {
+      const sh = state.sheet;
+      if (sh.addedToStock) return true;
+      if (!sh.id && !sh.rows.length && !sh.supplier) return false;
+      const res = await api('/api/sheets', { method: 'POST', body: { id: sh.id || undefined, title: sh.title, supplier: sh.supplier, rows: sh.rows } });
+      if (res.status === 200) {
+        if (state.sheet === sh) sh.id = res.data.id;
+        try { window.localStorage.setItem(SHEET_KEY, res.data.id); } catch (e) { /* storage blocked */ }
+        return true;
+      }
+      UI.showToast(res.data.error || t('error'), 'error');
+      return false;
+    });
+    return sheetSaving;
+  }
+
+  // "telma" + "40" -> "Telma 40"
+  const titleSpoken = (name, strength) => [titleCase(String(name || '').replace(/\b([a-z])/g, c => c.toUpperCase())), strength].filter(Boolean).join(' ');
+
+  // One utterance on the Sheet tab.
+  async function processSheet(text) {
+    if (state.sheetConfirmNew) {
+      state.sheetConfirmNew = false;
+      if (P.detectCommand(text) === 'confirm') return newSheet();
+      render();
+    }
+    const pending = state.sheetQuestions[0];
+    if (pending) {
+      const answered = await answerQuestion(pending, text);
+      if (answered) return;
+    }
+    const cmd = P.detectSheetCommand(text);
+    if (cmd) return runSheetCommand(cmd);
+    if (state.sheet.addedToStock) return say(t('sheetAlready'));
+    const r = P.parseSheetRow(text);
+    if (!r.name) return say(t('sheetNotUnderstood'));
+    const row = { key: nextRowKey++, spoken: r.name, name: titleSpoken(r.name, r.strength), strength: r.strength, itemId: '', isNew: false,
+      company: r.company, maker: r.maker, batch: r.batch, expiry: r.expiry, qty: r.qty, unit: r.unit, unitWord: r.unitWord, mrp: r.mrp, rate: r.rate };
+    state.sheet.rows.push(row);
+    const q = await matchSheetRow(row);
+    renderSheet();
+    render();
+    scheduleSheetSave();
+    if (q) return say(spokenPrompt(q));
+    return say(sheetReadback(row));
+  }
+
+  // Match a row's medicine against stock (only the spoken company's medicines when it has any).
+  // Returns a choose question when unsure; a row nothing matches becomes a "new item".
+  async function matchSheetRow(row) {
+    const res = await api('/api/match?q=' + encodeURIComponent(row.spoken) + '&strength=' + encodeURIComponent(row.strength || ''));
+    let results = res.status === 200 ? res.data.results || [] : [];
+    if (row.maker) {
+      const mine = results.filter(x => String(x.item.maker || '').toLowerCase().startsWith(row.maker));
+      if (mine.length) results = mine;
+    }
+    const d = P.decide(results, { strength: row.strength });
+    if (d.status === 'ok') { fillSheetRow(row, d.item); return null; }
+    if (d.status === 'choose') {
+      const q = { id: nextQuestionId++, type: 'choose', target: 'sheet', rowKey: row.key,
+        segment: { spokenName: row.spoken, strength: row.strength || '' }, options: d.options };
+      state.sheetQuestions.push(q);
+      return q;
+    }
+    row.itemId = '';
+    row.isNew = true;
+    return null;
+  }
+
+  // A matched medicine fills the name, the company and (when not said) the MRP.
+  function fillSheetRow(row, item) {
+    row.itemId = item.id;
+    row.isNew = false;
+    row.name = displayName(item);
+    if (!row.company) row.company = item.maker || '';
+    if (!(row.mrp > 0)) row.mrp = item.price;
+    if (!row.unitWord) row.unitWord = item.pack || '';
+  }
+
+  async function chooseSheetItem(key, item) {
+    const row = state.sheet.rows.find(r => r.key === key);
+    if (!row) return;
+    fillSheetRow(row, item);
+    renderSheet();
+    render();
+    scheduleSheetSave();
+    say(sheetReadback(row));
+  }
+
+  // "Telma 40, 20 patte, March 2028. Agla item boliye." (no purchase rate: that is sensitive)
+  function sheetReadback(row) {
+    const bits = [row.name];
+    if (row.qty > 0) bits.push(`${formatQty(row.qty)} ${sheetUnitWord(row)}`.trim());
+    if (row.expiry) bits.push(monthYearLong(row.expiry));
+    if (row.isNew && !row.itemId) bits.push(t('newItemTag'));
+    return `${bits.join(', ')}. ${t('sheetNext')}`;
+  }
+  function sheetUnitWord(row) {
+    const w = String(row.unitWord || '').toLowerCase();
+    const many = !(row.qty === 1);
+    if (/^(patta|patte|patti|pattey|pata|strip|strips)$/.test(w)) return t(many ? 'unitStripN' : 'unitStrip1');
+    if (TAB_UNIT_RE.test(w)) return t(many ? 'unitTabN' : 'unitTab1');
+    return row.unitWord || '';
+  }
+
+  async function runSheetCommand(cmd) {
+    const rows = state.sheet.rows;
+    if (cmd.type === 'newSheet') {
+      if (!rows.length) return newSheet();
+      state.sheetConfirmNew = true;
+      render();
+      return say(t('sheetNewConfirm'));
+    }
+    if (cmd.type === 'export') {
+      if (!rows.length) return say(t('sheetEmptyErr'));
+      await downloadSheet('xlsx');
+      return say(t('sheetDownloaded'));
+    }
+    if (cmd.type === 'addToStock') return sheetToStock();
+    if (state.sheet.addedToStock) return say(t('sheetAlready'));
+    if (cmd.type === 'removeLast') {
+      const last = rows.pop();
+      if (!last) return say(t('sheetEmptyErr'));
+      state.sheetQuestions = state.sheetQuestions.filter(q => q.rowKey !== last.key);
+      renderSheet(); render(); scheduleSheetSave();
+      return say(t('sheetRemoved'));
+    }
+    if (cmd.type === 'edit') {
+      const index = cmd.row ? cmd.row - 1 : rows.length - 1;
+      const row = rows[index];
+      if (!row) return say(t('sheetNoRow'));
+      const f = cmd.fields;
+      ['qty', 'expiry', 'mrp', 'rate', 'batch', 'company', 'maker'].forEach(k => { if (f[k] !== undefined) row[k] = f[k]; });
+      renderSheet(); scheduleSheetSave();
+      return say(t('sheetEdited', { n: index + 1 }) + ' ' + sheetReadback(row).replace(/\.\s[^.]*$/, '.'));
+    }
+  }
+
+  function newSheet() {
+    state.sheetConfirmNew = false;
+    state.sheet = blankSheet();
+    state.sheetQuestions = [];
+    try { window.localStorage.removeItem(SHEET_KEY); } catch (e) { /* storage blocked */ }
+    renderSheet();
+    render();
+    return say(t('sheetNewDone'));
+  }
+
+  function newSheetConfirmCard() {
+    const card = el('div', 'question');
+    card.appendChild(el('p', 'question-text', t('sheetNewConfirm')));
+    const opts = el('div', 'question-options');
+    opts.appendChild(button('choice', t('yes'), () => newSheet()));
+    opts.appendChild(button('choice choice-skip', t('cancel'), () => { state.sheetConfirmNew = false; render(); }));
+    card.appendChild(opts);
+    return card;
+  }
+
+  // Download the saved sheet as .xlsx or .csv (the server builds the file).
+  async function downloadSheet(kind) {
+    const ok = await saveSheetNow();
+    if (!ok || !state.sheet.id) { UI.showToast(t('sheetEmptyErr'), 'warn'); return; }
+    const a = document.createElement('a');
+    a.href = API + '/api/sheets/' + encodeURIComponent(state.sheet.id) + '/export.' + kind;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  // WhatsApp summary: title, supplier, item count, total, the first 10 rows.
+  function sheetWhatsappText() {
+    const sh = state.sheet;
+    const total = sh.rows.reduce((a, r) => a + (r.qty > 0 && r.rate > 0 ? r.qty * r.rate : 0), 0);
+    const lines = [sh.title];
+    if (sh.supplier) lines.push(`${t('supplierLabel')}: ${sh.supplier}`);
+    lines.push(`${t('sheetItems', { n: sh.rows.length })} · ${t('total')} ${money(total)}`, '');
+    sh.rows.slice(0, 10).forEach((r, i) => {
+      lines.push(`${i + 1}. ${r.name}` + (r.qty ? ` — ${formatQty(r.qty)} ${r.unitWord || ''}`.trimEnd() : '') +
+        (r.expiry ? ` · ${t('exp')} ${monthYear(r.expiry)}` : '') + (r.rate ? ` · ${money(r.rate)}` : ''));
+    });
+    if (sh.rows.length > 10) lines.push('…');
+    return lines.join('\n');
+  }
+
+  // "Add to stock": the server adds every row through stock-in (creating new items) — only once.
+  async function sheetToStock() {
+    const sh = state.sheet;
+    if (sh.addedToStock) return say(t('sheetAlready'));
+    if (!sh.rows.length) return say(t('sheetEmptyErr'));
+    const missing = sh.rows.findIndex(r => !(r.qty > 0) || (!r.itemId && !r.isNew));
+    if (missing >= 0) { renderSheet(); return say(t('sheetFixRow', { n: missing + 1 })); }
+    const saved = await saveSheetNow();
+    if (!saved) return;
+    const res = await api('/api/sheets/' + encodeURIComponent(sh.id) + '/stock-in', { method: 'POST', body: {} });
+    if (res.status !== 201) { UI.showToast(res.data.error || t('error'), 'error'); return say(res.data.error || t('error')); }
+    state.sheet = withKeys(res.data.sheet);
+    stockDirty = true;
+    renderSheet();
+    UI.showToast(t('sheetStockDone', { n: sh.rows.length }), 'ok');
+    return say(t('sheetStockDone', { n: sh.rows.length }));
+  }
+
+  // "2028-03" -> "Mar 2028" for the expiry cell.
+  function expiryCell(expiry) {
+    const m = /^(\d{4})-(\d{2})$/.exec(expiry || '');
+    return m ? new Date(+m[1], +m[2] - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) : '';
+  }
+
+  const SHEET_COLS = [
+    ['name', 'colMedicine', 'text'], ['company', 'colCompany', 'text'], ['batch', 'colBatch', 'text'],
+    ['expiry', 'colExpiry', 'text'], ['qty', 'colQty', 'num'], ['unitWord', 'colUnit', 'text'],
+    ['mrp', 'colMrp', 'num'], ['rate', 'colRate', 'num']
+  ];
+  const rowAmount = r => (r.qty > 0 && r.rate > 0 ? Math.round(r.qty * r.rate * 100) / 100 : null);
+
+  // Draw the sheet: title, supplier, the table (every cell editable), totals and buttons.
+  function renderSheet() {
+    const sh = state.sheet;
+    if (!sh || !$('sheet-rows')) return;
+    const locked = !!sh.addedToStock;
+    const title = $('sheet-title'), supplier = $('sheet-supplier');
+    if (document.activeElement !== title) title.value = sh.title;
+    if (document.activeElement !== supplier) supplier.value = sh.supplier;
+    title.disabled = supplier.disabled = locked;
+    $('sheet-status').hidden = !locked;
+    $('sheet-empty').hidden = sh.rows.length > 0;
+    $('sheet-scroll').hidden = !sh.rows.length;
+    const head = $('sheet-head-row');
+    clear(head);
+    head.appendChild(el('th', 'col-no', '#'));
+    SHEET_COLS.forEach(([field, key]) => head.appendChild(el('th', 'col-' + field, t(key))));
+    head.appendChild(el('th', 'col-amount', t('colAmount')));
+    head.appendChild(el('th', 'col-del', ''));
+    const body = $('sheet-rows');
+    clear(body);
+    sh.rows.forEach((r, i) => body.appendChild(sheetRowView(r, i, locked)));
+    renderSheetFoot();
+    const has = sh.rows.length > 0;
+    $('btn-sheet-xlsx').disabled = $('btn-sheet-csv').disabled = !has;
+    $('btn-sheet-stock').disabled = !has || locked;
+    const wa = $('btn-sheet-wa');
+    wa.href = 'https://wa.me/?text=' + encodeURIComponent(sheetWhatsappText());
+    wa.classList.toggle('is-disabled', !has);
+  }
+
+  function sheetRowView(r, i, locked) {
+    const tr = el('tr', '');
+    tr.appendChild(el('td', 'col-no', String(i + 1)));
+    SHEET_COLS.forEach(([field, , kind]) => {
+      const td = el('td', 'col-' + field);
+      const input = el('input', 'cell');
+      input.type = 'text';
+      if (kind === 'num') input.inputMode = 'decimal';
+      input.value = field === 'expiry' ? expiryCell(r.expiry) : r[field] === null || r[field] === undefined ? '' : String(r[field]);
+      input.disabled = locked;
+      input.setAttribute('aria-label', `${t(SHEET_COLS.find(c => c[0] === field)[1])} ${i + 1}`);
+      if (field === 'expiry') input.placeholder = 'Mar 2028';
+      input.addEventListener('change', () => enqueue(() => editSheetCell(r, field, input, tr)));
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
+      td.appendChild(input);
+      if (field === 'name' && r.isNew && !r.itemId) td.appendChild(el('span', 'new-tag', t('newItemTag')));
+      tr.appendChild(td);
+    });
+    tr.appendChild(el('td', 'col-amount num', ''));
+    const del = el('td', 'col-del');
+    if (!locked) {
+      const x = button('row-del', '×', () => {
+        state.sheet.rows = state.sheet.rows.filter(x => x !== r);
+        state.sheetQuestions = state.sheetQuestions.filter(q => q.rowKey !== r.key);
+        renderSheet(); render(); scheduleSheetSave();
+      });
+      x.setAttribute('aria-label', t('removeItem', { name: r.name || String(i + 1) }));
+      del.appendChild(x);
+    }
+    tr.appendChild(del);
+    updateSheetRowView(tr, r);
+    return tr;
+  }
+
+  // Amount and the orange "missing" marks of one row (no redraw, so typing keeps its place).
+  function updateSheetRowView(tr, r) {
+    const amount = rowAmount(r);
+    tr.querySelector('.col-amount').textContent = amount === null ? '' : money(amount);
+    tr.querySelector('td.col-name').classList.toggle('missing', !r.name);
+    tr.querySelector('td.col-qty').classList.toggle('missing', !(r.qty > 0));
+  }
+
+  function renderSheetFoot() {
+    const foot = $('sheet-foot');
+    clear(foot);
+    const rows = state.sheet.rows;
+    if (!rows.length) return;
+    const tr = el('tr', '');
+    tr.appendChild(el('td', 'col-no', ''));
+    tr.appendChild(el('td', 'col-name', t('total')));
+    ['company', 'batch', 'expiry'].forEach(() => tr.appendChild(el('td', '', '')));
+    tr.appendChild(el('td', 'col-qty num', formatQty(rows.reduce((a, r) => a + (r.qty > 0 ? r.qty : 0), 0))));
+    ['unit', 'mrp', 'rate'].forEach(() => tr.appendChild(el('td', '', '')));
+    tr.appendChild(el('td', 'col-amount num', money(rows.reduce((a, r) => a + (rowAmount(r) || 0), 0))));
+    tr.appendChild(el('td', '', ''));
+    foot.appendChild(tr);
+    const wa = $('btn-sheet-wa');
+    if (wa) wa.href = 'https://wa.me/?text=' + encodeURIComponent(sheetWhatsappText());
+  }
+
+  // A tapped cell was changed: store it; a new medicine name is matched again.
+  async function editSheetCell(r, field, input, tr) {
+    const v = input.value.trim();
+    if (field === 'qty' || field === 'mrp' || field === 'rate') {
+      const n = v === '' ? null : Number(v.replace(/[^\d.]/g, ''));
+      r[field] = n > 0 ? n : null;
+      input.value = r[field] === null ? '' : String(r[field]);
+    } else if (field === 'expiry') {
+      const e = v ? P.parseExpiry(v) : '';
+      if (v && !e) { UI.showToast(t('badExpiry'), 'warn'); input.value = expiryCell(r.expiry); return; }
+      r.expiry = e;
+      input.value = expiryCell(e);
+    } else if (field === 'unitWord') {
+      r.unitWord = v;
+      r.unit = TAB_UNIT_RE.test(v.toLowerCase()) ? 'tab' : 'pack';
+    } else if (field === 'batch') {
+      r.batch = v.toUpperCase();
+      input.value = r.batch;
+    } else if (field === 'name') {
+      r.name = v;
+      const seg = P.parse(v)[0];
+      r.spoken = seg ? seg.spokenName : v;
+      r.strength = seg ? seg.strength : '';
+      r.itemId = '';
+      r.isNew = false;
+      if (r.spoken) {
+        const q = await matchSheetRow(r);
+        if (r.itemId) r.name = r.name || v;
+        renderSheet(); render();
+        scheduleSheetSave();
+        if (q) say(spokenPrompt(q));
+        return;
+      }
+    } else {
+      r[field] = v;
+    }
+    updateSheetRowView(tr, r);
+    renderSheetFoot();
+    scheduleSheetSave();
+  }
+
+  /* ================================================================ *
+   * "To order" list (Today tab)
+   * ================================================================ */
+
+  async function loadReorder() {
+    const list = $('reorder-list');
+    if (!list) return;
+    const res = await api('/api/reorder');
+    clear(list);
+    const items = res.status === 200 ? res.data.items : [];
+    $('btn-reorder-clear').hidden = !items.length;
+    if (!items.length) { list.appendChild(el('li', 'list-empty', t('toOrderNone'))); return; }
+    items.slice(0, 50).forEach(x => {
+      const li = el('li');
+      li.appendChild(el('div', 'item-name', x.name));
+      li.appendChild(el('div', 'item-meta', [x.customer, new Date(x.time).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })].filter(Boolean).join(' · ')));
+      li.appendChild(el('div', 'item-side', `× ${formatQty(x.qty)}`));
+      list.appendChild(li);
+    });
   }
 
   /* ================================================================ *
@@ -2427,15 +3519,26 @@
     if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
     $('today-total').textContent = money(res.data.total);
     $('today-count').textContent = String(res.data.count);
+    $('today-split').textContent = t('todaySplit', { quick: res.data.quickCount || 0, bills: res.data.billCount || 0 });
     if (!res.data.bills.length) { list.appendChild(el('li', 'list-empty', t('todayEmpty'))); return; }
 
+    const undoMs = (res.data.undoMinutes || 30) * 60000;
     res.data.bills.forEach(bill => {
-      const li = el('li');
+      const li = el('li', bill.type === 'quick' ? 'sale-quick' : 'sale-bill');
       const time = new Date(bill.time).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-      li.appendChild(el('div', 'item-name', `#${bill.billNo} · ${time}${bill.customer ? ' · ' + bill.customer : ''}`));
+      const head = el('div', 'item-name');
+      head.appendChild(el('span', 'sale-tag ' + (bill.type === 'quick' ? 'tag-quick' : 'tag-bill'), t(bill.type === 'quick' ? 'saleQuick' : 'saleBill')));
+      head.appendChild(document.createTextNode(` #${bill.billNo} · ${time}${bill.customer ? ' · ' + bill.customer : ''}`));
+      li.appendChild(head);
       li.appendChild(el('div', 'item-meta', bill.lines.map(l =>
         `${l.name} × ${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''}`).join(', ')));
       li.appendChild(el('div', 'item-side', money(bill.total)));
+      if (Date.now() - new Date(bill.time).getTime() < undoMs) {
+        const actions = el('div', 'sale-actions');
+        actions.appendChild(button('btn btn-ghost btn-small', t('undo'), () => undoSale(bill)));
+        if (bill.type === 'quick') actions.appendChild(button('btn btn-outline btn-small', t('billDo'), () => billFromSale(bill)));
+        li.appendChild(actions);
+      }
       list.appendChild(li);
     });
   }
@@ -2499,8 +3602,25 @@
     setupTyping();
 
     $('btn-next').addEventListener('click', () => enqueue(goCheckout));
-    // "Try a sample order": a real order through the normal path (lines, a question, the spoken reply).
-    $('btn-sample').addEventListener('click', () => handleText(SAMPLE_ORDER));
+    // Parchi check
+    $('btn-check').addEventListener('click', () => enqueue(() => startCheck('')));
+    $('btn-check-close').addEventListener('click', () => enqueue(() => {
+      state.check = null; state.questions = state.questions.filter(q => q.target !== 'check'); render(); say('', true);
+    }));
+    $('btn-check-bill').addEventListener('click', () => enqueue(checkToBill));
+    // Voice sheet
+    $('sheet-title').addEventListener('change', () => { state.sheet.title = $('sheet-title').value.trim() || blankSheet().title; scheduleSheetSave(); renderSheet(); });
+    $('sheet-supplier').addEventListener('change', () => { state.sheet.supplier = $('sheet-supplier').value.trim(); scheduleSheetSave(); renderSheet(); });
+    $('btn-sheet-xlsx').addEventListener('click', () => enqueue(() => downloadSheet('xlsx')));
+    $('btn-sheet-csv').addEventListener('click', () => enqueue(() => downloadSheet('csv')));
+    $('btn-sheet-wa').addEventListener('click', e => { if (!state.sheet.rows.length) e.preventDefault(); });
+    $('btn-sheet-stock').addEventListener('click', () => enqueue(sheetToStock));
+    $('btn-sheet-new').addEventListener('click', () => enqueue(() => runSheetCommand({ type: 'newSheet' })));
+    $('btn-reorder-clear').addEventListener('click', () => enqueue(async () => { await api('/api/reorder', { method: 'DELETE' }); await loadReorder(); }));
+    // Empty-bill example chips: run the text exactly as if it was spoken (it shows in the caption too).
+    document.querySelectorAll('.example-chip').forEach(chip => {
+      chip.addEventListener('click', () => handleText(chip.dataset.example));
+    });
     $('btn-type-instead').addEventListener('click', () => setTyping(true));
     $('btn-retry').addEventListener('click', () => bootCheck());
     $('btn-demo-shop').addEventListener('click', () => {
@@ -2535,19 +3655,33 @@
     // Load tab data when a tab is opened.
     document.addEventListener('pharmi:view', e => {
       const view = e.detail && e.detail.view;
+      state.view = view || 'bill';
       if (view === 'stock' && stockDirty) loadStock();
-      if (view === 'today') loadToday();
+      if (view === 'today') { loadToday(); loadReorder(); }
+      if (view === 'sheet') renderSheet();
+      if (view !== 'sheet' && state.sheet && sheetTimer) saveSheetNow();
       if (view !== 'today') disarmReset();
     });
 
     // Redraw labels and questions in the new language.
     document.addEventListener('pharmi:lang', () => {
       render();
+      renderSheet();
+      renderVoiceControls();
       setMicUI(state.listening);
+      renderModeLabels();
+      renderCounter();
       disarmReset();
     });
 
     bootCheck();
+    setupVoiceControls();
+    setupCounterSettings();
+    loadTopSellers();
+    $('btn-counter-next').addEventListener('click', () => enqueue(counterNext));
+    $('btn-counter-bill').addEventListener('click', () => enqueue(() => { if (state.lines.length) { autoSave.reset(); state.step = 'checkout'; render(); } }));
+    $('btn-counter-check').addEventListener('click', () => enqueue(() => startCheck('')));
+    loadSheet();
     setupMic();
     buildMoneyControls();          // Checkout: payment, Customer / Doctor / Discount rows, tax details
     render();
@@ -2567,6 +3701,15 @@
         .forEach(node => { if (node) ro.observe(node); });
     }
   }
+
+  // Nothing typed into the sheet is lost on refresh: save it as the page goes away.
+  window.addEventListener('pagehide', () => {
+    const sh = state.sheet;
+    if (!sh || sh.addedToStock || (!sh.rows.length && !sh.id) || !navigator.sendBeacon) return;
+    try {
+      navigator.sendBeacon(API + '/api/sheets', new Blob([JSON.stringify({ id: sh.id || undefined, title: sh.title, supplier: sh.supplier, rows: sh.rows })], { type: 'application/json' }));
+    } catch (e) { /* best effort */ }
+  });
 
   window.PharmiApp = { handleText, getBill };
 

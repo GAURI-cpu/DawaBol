@@ -26,6 +26,21 @@
         <img class="brand-mark" src="icon.svg" alt="" width="28" height="28">
         <span class="brand-name">Pharmi</span>
       </h1>
+      <div class="head-actions">
+      <!-- Voice replies: tap cycles Normal → Discreet → Silent; long-press opens the menu -->
+      <div class="lang-wrap voice-wrap">
+        <button type="button" id="voice-btn" class="lang-btn voice-btn" data-mode="normal" aria-haspopup="true" aria-expanded="false"
+                aria-controls="voice-menu" aria-label="Voice replies: Normal">
+          <svg class="icon vm vm-normal" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+          <svg class="icon vm vm-discreet" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 10.2a2.6 2.6 0 0 1 0 3.6"/><path d="M19 12h.01"/></svg>
+          <svg class="icon vm vm-silent" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+        </button>
+        <div id="voice-menu" class="lang-menu" role="group" aria-label="Voice replies" data-i18n-aria="voiceReplies" hidden>
+          <button type="button" data-voice-mode="normal" aria-pressed="false">🔊 <span data-i18n="mode_normal">Normal</span></button>
+          <button type="button" data-voice-mode="discreet" aria-pressed="false">🤫 <span data-i18n="mode_discreet">Discreet</span></button>
+          <button type="button" data-voice-mode="silent" aria-pressed="false">🔇 <span data-i18n="mode_silent">Silent</span></button>
+        </div>
+      </div>
       <!-- Shows "EN" / "Hi" / "हि"; opens a tiny menu. Speech language follows it (override in Settings). -->
       <div class="lang-wrap">
         <button type="button" id="lang-btn" class="lang-btn" aria-haspopup="true" aria-expanded="false"
@@ -35,6 +50,7 @@
           <button type="button" data-lang="hinglish" aria-pressed="false">Hinglish</button>
           <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
         </div>
+      </div>
       </div>
     </header>
 
@@ -107,6 +123,44 @@
           </div>
         </div>
 
+        <!-- Parchi check: what the prescription needs, what is in stock, which batch to give (app.js) -->
+        <div id="check-card" class="card check-card" hidden>
+          <div class="check-head">
+            <h2>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V2.8h6V4M8.5 13l2.5 2.5 4.5-5"/></svg>
+              <span data-i18n="checkTitle">Parchi check</span>
+            </h2>
+            <button type="button" id="btn-check-close" class="link-btn"><span data-i18n="close">Close</span></button>
+          </div>
+          <p id="check-summary" class="check-summary"></p>
+          <p id="check-hint" class="check-hint" data-i18n="checkHint">Read the medicines on the parchi. Say "done" when finished.</p>
+          <ul id="check-list" class="check-list"></ul>
+          <button type="button" id="btn-check-bill" class="btn btn-primary btn-block">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>
+            <span data-i18n="makeBill">Make bill</span>
+          </button>
+        </div>
+
+        <!-- ===== "Kitna hua?" counter (main screen): the total while calculating; sales save themselves ===== -->
+        <div id="counter-card" class="card counter-card" hidden>
+          <p id="counter-title" class="counter-title">Total</p>
+          <p id="counter-total" class="counter-total" aria-live="polite">₹0</p>
+          <p id="counter-approx" class="counter-approx" hidden></p>
+          <p id="counter-expired" class="counter-expired" role="alert" hidden></p>
+          <ul id="counter-lines" class="counter-lines"></ul>
+          <p id="counter-warn" class="counter-warn" hidden></p>
+          <p id="counter-empty" class="counter-hint" data-i18n="counterHint">Tap the mic and say the items: "Dolo do, Pan-D ek"</p>
+          <!-- Top sellers: one tap adds one strip -->
+          <div id="counter-chips" class="counter-chips"></div>
+          <div class="counter-actions">
+            <button type="button" id="btn-counter-bill" class="btn btn-outline"><span data-i18n="billDo">Bill do</span></button>
+            <button type="button" id="btn-counter-next" class="btn btn-primary"><span data-i18n="counterNextBtn">Next customer →</span></button>
+          </div>
+          <button type="button" id="btn-counter-check" class="link-btn counter-check">
+            <span data-i18n="checkParchi">Check parchi</span>
+          </button>
+        </div>
+
         <!-- ===== Step 1 — BILL: only the lines, the total and "Next" ===== -->
         <div id="bill-card" class="card bill-card">
           <div id="bill-head" class="bill-head">
@@ -114,11 +168,28 @@
             <!-- "Sharma ji · Dr. Mehta" when set (by voice or at checkout) -->
             <p id="bill-people" class="bill-people" hidden></p>
           </div>
+          <!-- Empty bill: centred between the header and the mic. Each chip runs its text as if spoken. -->
           <div id="bill-empty" class="empty-state">
-            <span class="empty-title" data-i18n="emptyBill">Hold the mic and say your order</span>
-            <span class="empty-example" data-i18n="emptyExample">e.g. Dolo 650 do patta, Pan-D ek strip</span>
-            <!-- For anyone without a mic: runs a real order through the normal flow -->
-            <button type="button" id="btn-sample" class="btn btn-outline sample-btn"><span data-i18n="trySample">Try a sample order</span></button>
+            <svg class="empty-mic" viewBox="0 0 96 96" aria-hidden="true">
+              <circle cx="48" cy="48" r="46" fill="var(--surface-warm)"/>
+              <circle cx="48" cy="48" r="32" fill="var(--accent-soft)"/>
+              <g fill="none" stroke="var(--primary)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="40" y="26" width="16" height="28" rx="8"/>
+                <path d="M32 46a16 16 0 0 0 32 0M48 62v8"/>
+              </g>
+            </svg>
+            <h3 class="empty-title" data-i18n="emptyBill">Hold the mic and say your order</h3>
+            <p class="empty-label" data-i18n="trySaying">Try saying:</p>
+            <div class="example-chips">
+              <button type="button" class="example-chip" data-example="Dolo 650 do patta, Pan-D ek strip"><svg class="icon chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z"/><path d="M8.5 10.5h7"/></svg><span>Dolo 650 do patta, Pan-D ek strip</span></button>
+              <button type="button" class="example-chip" data-example="Paracetamol 650 sasta wala"><svg class="icon chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z"/><path d="M8.5 10.5h7"/></svg><span>Paracetamol 650 sasta wala</span></button>
+              <button type="button" class="example-chip" data-example="Telma 40 kitna bacha hai?"><svg class="icon chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z"/><path d="M8.5 10.5h7"/></svg><span>Telma 40 kitna bacha hai?</span></button>
+            </div>
+            <!-- Read a prescription and see what is in stock before billing -->
+            <button type="button" id="btn-check" class="btn btn-outline check-btn">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V2.8h6V4M8.5 13l2.5 2.5 4.5-5"/></svg>
+              <span data-i18n="checkParchi">Check parchi</span>
+            </button>
           </div>
           <!-- One row per line; tap a row to change quantity, add a dose or remove it (app.js) -->
           <ul id="bill-lines" class="bill-lines"></ul>
@@ -237,6 +308,7 @@
           <button type="button" id="btn-shop-settings" class="btn btn-outline"><span data-i18n="openSettings">Settings</span></button>
         </div>
         <h2 class="view-title" data-i18n="todayTitle">Today's sales</h2>
+        <p id="today-split" class="today-split"></p>
         <div class="stats">
           <div class="stat">
             <span class="stat-label" data-i18n="todayTotal">Total sales</span>
@@ -248,6 +320,11 @@
           </div>
         </div>
         <ul id="today-list" class="list"></ul>
+        <div class="reorder-head">
+          <h3 class="card-title" data-i18n="toOrderTitle">To order</h3>
+          <button type="button" id="btn-reorder-clear" class="link-btn" hidden><span data-i18n="clearList">Clear</span></button>
+        </div>
+        <ul id="reorder-list" class="list"></ul>
         <h3 class="card-title" data-i18n="purchasesToday">Stock in today</h3>
         <ul id="today-purchases" class="list"></ul>
         <div class="reset-row">
@@ -288,12 +365,91 @@
               <option value="hi-IN">हिंदी (hi-IN)</option>
               <option value="en-IN">English (en-IN)</option>
             </select></label>
+          <!-- Voice replies (kept on this device) -->
+          <fieldset class="voice-set">
+            <legend class="field-label" data-i18n="voiceReplies">Voice replies</legend>
+            <label class="radio-row"><input type="radio" name="voice-mode" value="normal">
+              <span><strong>🔊 <span data-i18n="mode_normal">Normal</span></strong><small data-i18n="modeHint_normal">Every reply is spoken.</small></span></label>
+            <label class="radio-row"><input type="radio" name="voice-mode" value="discreet">
+              <span><strong>🤫 <span data-i18n="mode_discreet">Discreet</span></strong><small data-i18n="modeHint_discreet">Expiry, udhaar, stock, sales and customer names only on screen.</small></span></label>
+            <label class="radio-row"><input type="radio" name="voice-mode" value="silent">
+              <span><strong>🔇 <span data-i18n="mode_silent">Silent</span></strong><small data-i18n="modeHint_silent">Nothing is spoken; a beep for actions and warnings.</small></span></label>
+            <label class="check-row-set"><input type="checkbox" id="set-beep" checked> <span data-i18n="beepOnActions">Beep on actions</span></label>
+          </fieldset>
+          <!-- Counter and mic (kept on this device) -->
+          <fieldset class="voice-set">
+            <legend class="field-label" data-i18n="mainScreenLabel">Main screen</legend>
+            <label class="radio-row"><input type="radio" name="main-screen" value="counter">
+              <span><strong data-i18n="mainCounter">Kitna hua? (calculator)</strong><small data-i18n="mainCounterHint">Sales save themselves as quick sales.</small></span></label>
+            <label class="radio-row"><input type="radio" name="main-screen" value="bill">
+              <span><strong data-i18n="mainBill">Bill</strong><small data-i18n="mainBillHint">Every sale is a customer bill.</small></span></label>
+            <div class="form-grid">
+              <label class="field"><span class="field-label" data-i18n="autoSaveLabel">Auto-save after</span>
+                <select id="set-autosave"><option value="30">30 s</option><option value="60">60 s</option><option value="90">90 s</option><option value="120">120 s</option></select></label>
+              <label class="field"><span class="field-label" data-i18n="roundLabel">Round total</span>
+                <select id="set-round"><option value="none" data-i18n="roundNone">No rounding</option><option value="1">₹1</option><option value="5">₹5</option><option value="10">₹10</option></select></label>
+            </div>
+          </fieldset>
+          <fieldset class="voice-set">
+            <legend class="field-label" data-i18n="micModeLabel">Mic</legend>
+            <label class="radio-row"><input type="radio" name="mic-mode" value="tap">
+              <span><strong data-i18n="micTap">Tap on / off</strong><small data-i18n="micTapHint">Tap to start, tap again to stop; it also stops by itself.</small></span></label>
+            <label class="radio-row"><input type="radio" name="mic-mode" value="hold">
+              <span><strong data-i18n="micHold">Hold to talk</strong><small data-i18n="micHoldHint">Listens only while you hold the mic.</small></span></label>
+            <div class="form-grid">
+              <label class="field"><span class="field-label" data-i18n="micSilenceLabel">Stop after silence</span>
+                <select id="set-mic-silence"><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option></select></label>
+              <label class="field"><span class="field-label" data-i18n="micLimitLabel">Listen at most</span>
+                <select id="set-mic-limit"><option value="30">30 s</option><option value="60">60 s</option><option value="90">90 s</option></select></label>
+            </div>
+          </fieldset>
+          <p class="item-meta listen-note">🎙️ <span data-i18n="listenNote">Pharmi listens only after you tap the mic, and stops by itself after a short silence.</span></p>
           <button type="button" id="btn-settings-save" class="btn btn-primary"><span data-i18n="saveSettings">Save settings</span></button>
+        </div>
+      </section>
+
+      <!-- ============ Sheet view: spoken purchase list -> Excel / stock ============ -->
+      <section id="view-sheet" class="view" aria-labelledby="tab-sheet" hidden>
+        <div class="sheet-head">
+          <label class="visually-hidden" for="sheet-title" data-i18n="sheetTitleLabel">Sheet title</label>
+          <input id="sheet-title" class="sheet-title" type="text" maxlength="80">
+          <span id="sheet-status" class="sheet-status" hidden data-i18n="addedToStockTag">Added to stock</span>
+        </div>
+        <label class="field sheet-supplier"><span class="field-label" data-i18n="supplierLabel">Supplier</span>
+          <input id="sheet-supplier" type="text" maxlength="80"></label>
+        <div id="sheet-questions" class="questions" aria-live="polite"></div>
+        <div id="sheet-empty" class="sheet-empty">
+          <p class="empty-title" data-i18n="sheetEmptyTitle">Hold the mic and say one item at a time</p>
+          <p class="empty-example" data-i18n="sheetEmptyExample">e.g. Telma 40, Glenmark, batch T234, expiry March 2028, bees patte, MRP 180, rate 120</p>
+        </div>
+        <!-- Wide table: scrolls sideways; # and Medicine stay in view -->
+        <div id="sheet-scroll" class="sheet-scroll" hidden>
+          <table id="sheet-table" class="sheet-table">
+            <thead><tr id="sheet-head-row"></tr></thead>
+            <tbody id="sheet-rows"></tbody>
+            <tfoot id="sheet-foot"></tfoot>
+          </table>
+        </div>
+        <div class="sheet-actions">
+          <button type="button" id="btn-sheet-xlsx" class="btn btn-primary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></svg>
+            <span data-i18n="downloadExcel">Download Excel</span>
+          </button>
+          <button type="button" id="btn-sheet-csv" class="btn btn-outline"><span data-i18n="csv">CSV</span></button>
+          <a id="btn-sheet-wa" class="btn btn-outline" href="#" target="_blank" rel="noopener">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1z"/></svg>
+            <span data-i18n="shareWhatsappShort">WhatsApp</span>
+          </a>
+          <button type="button" id="btn-sheet-stock" class="btn btn-outline">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM12 8v8M8 12h8"/></svg>
+            <span data-i18n="addToStock">Add to stock</span>
+          </button>
+          <button type="button" id="btn-sheet-new" class="link-btn"><span data-i18n="newSheet">New sheet</span></button>
         </div>
       </section>
     </main>
 
-    <!-- ============ Bottom dock: typing line, caption, mic (Bill tab only) + tab bar ============ -->
+    <!-- ============ Bottom dock: typing line, caption, mic (Bill and Sheet tabs) + tab bar ============ -->
     <div id="app-dock" class="app-dock">
       <!-- Typing fallback: opened with the keyboard button next to the mic -->
       <form id="type-form" class="type-row" autocomplete="off" hidden>
@@ -313,21 +469,25 @@
         </div>
         <div class="mic-row">
           <!-- Mic: hold to speak -->
-          <button type="button" id="mic" class="mic" aria-label="Hold to speak" data-i18n-aria="holdToSpeak">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-          </button>
+          <span class="mic-wrap">
+            <!-- Thin ring: time left until the listening limit -->
+            <svg id="mic-ring" class="mic-ring" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="35"/></svg>
+            <button type="button" id="mic" class="mic" aria-label="Tap to speak" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
+          </span>
           <button type="button" id="btn-keyboard" class="kbd-btn" aria-expanded="false" aria-controls="type-form"
                   aria-label="Type instead" data-i18n-aria="typeToggle">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M6.5 14h11"/></svg>
           </button>
         </div>
-        <p id="mic-label" class="mic-label" data-i18n="holdToSpeak">Hold to speak</p>
+        <p id="mic-label" class="mic-label">Tap to speak</p>
       </div>
 
       <nav class="bottom-nav" aria-label="Main">
         <button type="button" id="tab-bill" data-view="bill" aria-current="page">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3"/></svg>
-          <span data-i18n="tabBill">Bill</span>
+          <span id="tab-bill-label">Total</span>
         </button>
         <button type="button" id="tab-stock" data-view="stock">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5L12 12l8.5-4.5M12 12v9"/></svg>
@@ -340,11 +500,17 @@
           </span>
           <span data-i18n="tabToday">Today</span>
         </button>
+        <button type="button" id="tab-sheet" data-view="sheet">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9 4.5v15"/></svg>
+          <span data-i18n="tabSheet">Sheet</span>
+        </button>
       </nav>
     </div>
 
     <!-- Status line for errors and short messages (inside the shell, above the dock) -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <!-- After a quick sale is saved: "Saved ₹267 · Undo · Bill do" (10 s) -->
+    <div id="sale-toast" class="sale-toast" role="status" aria-live="polite" hidden></div>
   </div>
 
   <!-- Shown under the phone frame on wide screens only -->
@@ -355,6 +521,9 @@
 
   <script src="/vendor/qrcode-generator.js"></script>
   <script src="/parser.js"></script>
+  <script src="/voice.js"></script>
+  <script src="/mic.js"></script>
+  <script src="/counter.js"></script>
   <script src="/ui.js"></script>
   <script src="/app.js"></script>
 </body>

@@ -6,6 +6,8 @@ At a busy Indian chemist counter, billing means typing medicine names, strengths
 
 ## Features
 
+- **"Kitna hua?" counter** (main screen): say the items, see a big total, hear it ("do sau sadsath"). The sale saves itself as a quick sale on "agla", on the next order or after a minute; Undo or "Bill do" for 30 minutes. The Bill screen is one tap away for customers who want a bill.
+- **Tap to talk**: tap the mic to start, tap to stop; it also stops after 10 s of silence or 60 s at most, and never restarts by itself. Space, Enter and Bluetooth remote keys work too.
 - **Full orders in one sentence**, in Hindi, Hinglish or English: "Dolo 650 do patta, Pan-D ek strip".
 - **Asks instead of guessing**: "Azithral 250 ya 500?", "Kitne patte?"
 - **Learns the shop's pronunciation**: pick "Azithral" once after saying "Ajithral", and it remembers.
@@ -16,6 +18,9 @@ At a busy Indian chemist counter, billing means typing medicine names, strengths
 - **Hindi dosage slip** in large print for elderly patients.
 - **Stock by voice**: stock-in, low stock, expiry and today's sales.
 - **Repeat a regular customer's order**: "Sharma ji wala pichla bill".
+- **Parchi check**: read a prescription aloud ("parchi check … bas") to see what is in stock, which batch to give first (FEFO, expired batches never given), and same-salt options for what is missing; "bill bana do" bills it and puts the rest on a to-order list.
+- **Voice sheet**: speak purchase rows ("Telma 40, Glenmark, batch T234, expiry March 2028, bees patte, MRP 180, rate 120"), download a real Excel file or CSV, then add it all to stock once.
+- **Voice privacy**: Normal / Discreet / Silent replies ("dheere bolo", "chup raho"); in Discreet, expiry, udhaar, stock counts and customer names stay on screen. Pharmi listens only while the mic is held.
 
 ## Run it
 
@@ -36,7 +41,7 @@ node server.js
 
 No API keys are needed. `GEMINI_API_KEY` in `.env` is optional (see `.env.example`). It is reserved for experimental AI parsing, and the app works fully without it.
 
-Voice input needs Chrome or Edge on `localhost` or `https`. In other browsers, or without a microphone, type the order instead (keyboard button next to the mic), or tap **Try a sample order** on the empty bill.
+Voice input needs Chrome or Edge on `localhost` or `https`. In other browsers, or without a microphone, type the order instead (keyboard button next to the mic), or tap one of the **Try saying** examples on the empty bill.
 
 ## Try saying
 
@@ -79,7 +84,10 @@ server.js              Node HTTP server (built-ins only): API, matching index, G
 public/
   index.html           The single page: Bill → Checkout, Stock and Today tabs
   app.js               Voice, bill logic, questions, checkout, printing, stock and today screens
-  parser.js            Turns spoken text into bill lines (shared with the tests)
+  parser.js            Turns spoken text into bill lines, sheet rows and commands (shared with the server and tests)
+  voice.js             Spoken replies with Normal / Discreet / Silent modes
+  mic.js               When Pharmi listens: tap on/off or hold, automatic stop
+  counter.js           The "Kitna hua?" counter: auto-save rules, rounding, numbers in Hindi words
   ui.js                Tabs, language menu (English / Hinglish / हिंदी), toasts
   styles.css           "Honey chai" styles, mobile first
   icon.svg             App logo (header and favicon)
@@ -104,6 +112,9 @@ Dockerfile, docker-compose.yml   One-command start; bills and stock kept in a Do
 node tests/parser.test.js
 node tests/salt.test.js
 node tests/server.test.js     # starts the server on a throw-away copy of the demo data
+node tests/voice.test.js      # Normal / Discreet / Silent replies, with a fake speechSynthesis and AudioContext
+node tests/mic.test.js        # tap / hold, silence and time-limit auto-stop, keys (fake SpeechRecognition and timers)
+node tests/counter.test.js    # when the counter saves a quick sale, rounding, the total in Hindi words
 ```
 
 Each prints PASS/FAIL per test and exits with code 1 if anything fails.

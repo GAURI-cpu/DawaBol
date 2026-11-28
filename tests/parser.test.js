@@ -372,5 +372,151 @@ test('readNumber("5 patte") -> 5', () => eq(P.readNumber('5 patte'), 5));
 test('readNumber("do") -> 2', () => eq(P.readNumber('do'), 2));
 test('readNumber("pata nahi") -> null', () => eq(P.readNumber('pata nahi'), null));
 
+/* ---------- company names and glued Hindi endings ---------- */
+test('normalize splits a glued ending off a company: "siplawala", "ciplaka", "sunwali"', () => {
+  eq(P.normalize('siplawala'), 'sipla wala');
+  eq(P.normalize('ciplaka'), 'cipla ka');
+  eq(P.normalize('sunwali'), 'sun wali');
+});
+test('normalize keeps real medicine words that end in ka/ki/ke ("Intalka", "Becosules")', () => {
+  eq(P.normalize('Intalka'), 'intalka');
+  eq(P.normalize('Becosules'), 'becosules');
+});
+test('matchCompany: by sound', () => {
+  ['sipla', 'cipla', 'seepla', 'sipala'].forEach(w => eq((P.matchCompany(w) || {}).name, 'Cipla', w));
+  eq((P.matchCompany('sun farma') || {}).name, 'Sun Pharma', 'sun farma');
+  eq((P.matchCompany('mankaind') || {}).name, 'Mankind', 'mankaind');
+  eq(P.matchCompany('dolo'), null, 'dolo');
+});
+test('detectQuery("Siplawala stock") -> company stock query for Cipla', () =>
+  eq(P.detectQuery('Siplawala stock'), { type: 'company', company: 'Cipla', maker: 'cipla', bare: false }));
+test('detectQuery("ciplaka stock kitna hai") -> company stock query for Cipla', () =>
+  eq(P.detectQuery('ciplaka stock kitna hai'), { type: 'company', company: 'Cipla', maker: 'cipla', bare: false }));
+test('detectQuery: other company forms', () => {
+  ['Cipla wala stock', 'Cipla stock', 'Cipla ki dawai', 'Cipla ka stock', 'Cipla ke products'].forEach(t =>
+    eq(P.detectQuery(t), { type: 'company', company: 'Cipla', maker: 'cipla', bare: false }, t));
+  eq(P.detectQuery('sun farma ka stock').company, 'Sun Pharma');
+  eq(P.detectQuery('Cipla wala'), { type: 'company', company: 'Cipla', maker: 'cipla', bare: true }, 'only the company');
+});
+test('detectQuery: a brand that sounds like a company stays a medicine ("Ciplar stock")', () =>
+  eq(P.detectQuery('Ciplar stock'), { type: 'stock', name: 'ciplar', strength: '' }));
+test('parse("Azithromycin 500 siplawala ek patta") -> azithromycin 500, company Cipla, qty 1', () => {
+  const s = P.parse('Azithromycin 500 siplawala ek patta');
+  eq(s.length, 1, 'segments');
+  seg(s[0], { spokenName: 'azithromycin', strength: '500', qty: 1, unit: 'pack', qtyMissing: false, company: 'Cipla', maker: 'cipla' });
+  eq(P.isSaltName(s[0].spokenName, ['azithromycin', 'paracetamol']), 'azithromycin', 'salt');
+});
+test('parse("Dolo 650 do patta") is unchanged (no company)', () =>
+  eq(P.parse('Dolo 650 do patta'), [{ spokenName: 'dolo', strength: '650', qty: 2, unit: 'pack', qtyMissing: false, raw: 'dolo 650 do patta' }]));
+test('parse: a brand close to a company name is not cut ("Ciplar ek patta", "Olkem 500 do patta")', () => {
+  seg(P.parse('Ciplar ek patta')[0], { spokenName: 'ciplar', qty: 1 });
+  seg(P.parse('Olkem 500 do patta')[0], { spokenName: 'olkem', strength: '500', qty: 2 });
+  eq(P.parse('Olkem 500 do patta')[0].company, undefined, 'no company');
+});
+
+/* ---------- voice sheet: one utterance = one purchase row ---------- */
+test('parseSheetRow: "Telma 40, Glenmark, batch T234, expiry March 2028, bees patte, MRP 180, rate 120" -> every field', () =>
+  eq(P.parseSheetRow('Telma 40, Glenmark, batch T234, expiry March 2028, bees patte, MRP 180, rate 120'), {
+    name: 'telma', strength: '40', company: 'Glenmark', maker: 'glenmark', batch: 'T234', expiry: '2028-03',
+    qty: 20, unit: 'pack', unitWord: 'patte', mrp: 180, rate: 120 }));
+test('parseSheetRow: any order — "bees patte Telma 40 expiry 3/28 batch T234"', () => {
+  const r = P.parseSheetRow('bees patte Telma 40 expiry 3/28 batch T234');
+  eq([r.name, r.strength, r.qty, r.unitWord, r.expiry, r.batch], ['telma', '40', 20, 'patte', '2028-03', 'T234']);
+});
+test('parseSheetRow: Hindi month "expiry agast 2027" and Devanagari "एक्सपायरी मार्च 2028 … एमआरपी 180"', () => {
+  eq(P.parseSheetRow('Dolo 650 das patte expiry agast 2027').expiry, '2027-08');
+  const r = P.parseSheetRow('टेल्मा 40 बीस पत्ते एक्सपायरी मार्च 2028 एमआरपी 180');
+  eq([r.name, r.strength, r.qty, r.expiry, r.mrp], ['telma', '40', 20, '2028-03', 180]);
+});
+test('parseSheetRow: missing rate stays empty; "lene ka" / "purchase" are the rate; bottle / dabbe units', () => {
+  const a = P.parseSheetRow('Ascoril syrup 10 bottle MRP 118');
+  eq([a.name, a.qty, a.unitWord, a.mrp, a.rate], ['ascoril syrup', 10, 'bottle', 118, null]);
+  eq(P.parseSheetRow('Pan D 5 dabbe lene ka 150').rate, 150);
+  eq(P.parseSheetRow('Pan D 5 dabbe purchase 150 MRP 199').rate, 150);
+  eq(P.parseSheetRow('Telma 40').qty, null, 'no quantity said');
+});
+test('parseExpiry: "Mar 2028", "3/28", "2028-3", "agast 2027"; nonsense -> ""', () =>
+  eq([P.parseExpiry('Mar 2028'), P.parseExpiry('3/28'), P.parseExpiry('2028-3'), P.parseExpiry('agast 2027'), P.parseExpiry('soon')],
+    ['2028-03', '2028-03', '2028-03', '2027-08', '']));
+test('detectSheetCommand: remove / export / add to stock / new sheet', () => {
+  ['pichli row hatao', 'last row hatao'].forEach(t => eq(P.detectSheetCommand(t), { type: 'removeLast' }, t));
+  ['sheet save karo', 'Excel banao', 'excel bana do'].forEach(t => eq(P.detectSheetCommand(t), { type: 'export' }, t));
+  eq(P.detectSheetCommand('stock mein daal do'), { type: 'addToStock' });
+  eq(P.detectSheetCommand('naya sheet'), { type: 'newSheet' });
+});
+test('detectSheetCommand: edits — "expiry April 2028 karo", "teesri row ki quantity tees karo", "row 3 qty 30", "MRP 190 karo"', () => {
+  eq(P.detectSheetCommand('expiry April 2028 karo'), { type: 'edit', row: null, fields: { expiry: '2028-04' } });
+  eq(P.detectSheetCommand('teesri row ki quantity tees karo'), { type: 'edit', row: 3, fields: { qty: 30 } });
+  eq(P.detectSheetCommand('row 3 qty 30'), { type: 'edit', row: 3, fields: { qty: 30 } });
+  eq(P.detectSheetCommand('MRP 190 karo'), { type: 'edit', row: null, fields: { mrp: 190 } });
+});
+test('detectSheetCommand: an ordinary row is not a command', () =>
+  eq(P.detectSheetCommand('Telma 40, Glenmark, bees patte'), null));
+
+/* ---------- parchi check ---------- */
+test('detectCheck: start phrases', () => {
+  ['parchi check', 'parchi dekho', 'check karo', 'stock check karo', 'kya kya hai'].forEach(t =>
+    eq(P.detectCheck(t), { type: 'start', rest: '' }, t));
+  eq(P.detectCheck('Dolo 650 do patta'), null, 'an order');
+});
+test('detectCheck: end, make bill, "X mat do"', () => {
+  ['bas', 'ho gaya', 'done'].forEach(t => eq(P.detectCheck(t), { type: 'end' }, t));
+  ['bill bana do', 'sab de do'].forEach(t => eq(P.detectCheck(t), { type: 'toBill' }, t));
+  eq(P.detectCheck('Dolo mat do'), { type: 'remove', name: 'dolo' });
+});
+test('a multi-item reading: "Azee 500, Pan-D, Dolo 650, Ascoril syrup" -> four medicines (quantities optional)', () => {
+  const s = P.parse('Azee 500, Pan-D, Dolo 650, Ascoril syrup');
+  eq(s.map(x => [x.spokenName, x.strength, x.qtyMissing]), [['azee', '500', true], ['pan d', '', true], ['dolo', '650', true], ['ascoril syrup', '', true]]);
+  const started = P.detectCheck('parchi check Azee 500, Pan D');
+  eq(P.parse(started.rest).map(x => x.spokenName), ['azee', 'pan d'], 'medicines said with "parchi check"');
+});
+test('planCheckToBill ("bill bana do"): available -> bill; chosen same-salt -> bill instead; out -> to order; more than in stock -> rest ordered', () => {
+  const rows = [
+    { spokenName: 'azee', qty: 2, status: 'ok', availability: { id: 'A1', name: 'Azee 500', sellable: 10, packSize: 5 } },
+    { spokenName: 'ascoril', qty: null, status: 'ok', availability: { id: 'B1', name: 'Ascoril', sellable: 0 }, chosenAlt: { id: 'B2', name: 'Ascoril Plus' } },
+    { spokenName: 'montair lc', qty: 1, status: 'ok', availability: { id: 'C1', name: 'Montair LC', sellable: 0 } },
+    { spokenName: 'xyzzy', qty: null, status: 'notfound', availability: null },
+    { spokenName: 'pan d', qty: 5, status: 'ok', availability: { id: 'D1', name: 'Pan-D', sellable: 3 } },
+    { spokenName: 'azithral', qty: 1, status: 'choose', availability: null }
+  ];
+  const plan = P.planCheckToBill(rows);
+  eq(plan.bill, [{ id: 'A1', name: 'Azee 500', qty: 2, unit: 'pack' }, { id: 'B2', name: 'Ascoril Plus', qty: 1, unit: 'pack' },
+    { id: 'D1', name: 'Pan-D', qty: 3, unit: 'pack' }], 'bill');
+  eq(plan.order, [{ id: 'C1', name: 'Montair LC', qty: 1 }, { id: '', name: 'Xyzzy', qty: 1 }, { id: 'D1', name: 'Pan-D', qty: 2 }], 'to order');
+  eq(plan.unresolved.length, 1, 'waiting for a choice');
+});
+test('detectQuery: "Pan-D kaunsa batch pehle dena hai?" -> batch question', () =>
+  eq(P.detectQuery('Pan-D kaunsa batch pehle dena hai?'), { type: 'batch', name: 'pan d', strength: '' }));
+
+/* ---------- "Kitna hua?" counter ---------- */
+test('detectCounter: "agla", "next", "ho gaya", "agla customer" -> next', () =>
+  ['agla', 'next', 'ho gaya', 'agla customer', 'next customer'].forEach(t => eq(P.detectCounter(t), { type: 'next' }, t)));
+test('detectCounter: "aur Pan-D ek" adds to the same sale', () => {
+  eq(P.detectCounter('aur Pan-D ek'), { type: 'add', rest: 'pan d ek' });
+  eq(P.parse(P.detectCounter('aur Dolo do').rest).map(s => [s.spokenName, s.qty]), [['dolo', 2]]);
+});
+test('detectCounter: "<item> hatao" removes that item; "last hatao" / "galat" stay the remove-last command', () => {
+  eq(P.detectCounter('Dolo hatao'), { type: 'remove', name: 'dolo' });
+  eq(P.detectCounter('Pan D hata do'), { type: 'remove', name: 'pan d' });
+  eq([P.detectCounter('last hatao'), P.detectCommand('last hatao')], [null, 'removeLast']);
+  eq([P.detectCounter('galat'), P.detectCommand('galat')], [null, 'removeLast']);
+});
+test('detectCounter: an ordinary order is not a counter command', () =>
+  eq([P.detectCounter('Dolo do, Pan-D ek'), P.detectCounter('Dolo 650 do patta')], [null, null]));
+
+/* ---------- voice privacy commands ---------- */
+test('detectVoiceMode: silent / discreet / normal phrases (also Devanagari)', () => {
+  ['chup raho', 'silent mode', 'awaaz band', 'आवाज़ बंद'].forEach(t => eq(P.detectVoiceMode(t), 'silent', t));
+  ['dheere bolo', 'discreet mode', 'private mode'].forEach(t => eq(P.detectVoiceMode(t), 'discreet', t));
+  ['bolna shuru karo', 'awaaz chalu', 'normal mode'].forEach(t => eq(P.detectVoiceMode(t), 'normal', t));
+});
+test('mode commands are not orders or bill commands; orders are not mode commands', () => {
+  ['chup raho', 'dheere bolo', 'awaaz chalu'].forEach(t => {
+    eq(P.detectCommand(t), null, t + ' command');
+    eq(P.detectCheck(t), null, t + ' check');
+  });
+  ['Dolo 650 do patta', 'chup raho Dolo', 'haan'].forEach(t => eq(P.detectVoiceMode(t), null, t));
+});
+
 console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`);
 process.exit(failed ? 1 : 0);

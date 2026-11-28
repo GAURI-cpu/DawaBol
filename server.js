@@ -14,6 +14,8 @@ const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
 const zlib = require('zlib');
+// The browser's parser also runs here (decide() and salt names), so the server and the app agree.
+const P = require('./public/parser.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
@@ -39,7 +41,7 @@ const GST_RATES = [0, 5, 12, 18, 28];
 function normaliseItem(m) {
   const brand = String(m.brand || '').trim();
   const strength = m.strength == null ? '' : String(m.strength).trim();
-  return {
+  const item = {
     id: String(m.id),
     name: String(m.name || `${brand} ${strength}`).trim(),
     brand,
@@ -58,6 +60,12 @@ function normaliseItem(m) {
     // GST % for this item (0, 5, 12, 18 or 28). null = use the shop's default rate.
     gstRate: GST_RATES.includes(Number(m.gstRate)) && m.gstRate !== null && m.gstRate !== '' ? Number(m.gstRate) : null
   };
+  // Batch records ({ batch, expiry, qty }) once the item's stock has changed; see batchesOf().
+  if (Array.isArray(m.batches)) {
+    item.batches = m.batches.filter(b => b && Number(b.qty) > 0)
+      .map(b => ({ batch: String(b.batch || ''), expiry: String(b.expiry || ''), qty: Number(b.qty) }));
+  }
+  return item;
 }
 
 // Convert catalogue entries (Kaggle format, price in "mrp") to stock. Same ids as tools/make-stock.js.
@@ -118,7 +126,7 @@ const DEFAULT_SETTINGS = { shopName: '', address: '', phone: '', drugLicenceNo: 
 
 function freshDb() {
   const { source, stock } = loadSource();
-  return { source, stock, bills: [], aliases: {}, purchases: [], settings: { ...DEFAULT_SETTINGS } };
+  return { source, stock, bills: [], aliases: {}, purchases: [], settings: { ...DEFAULT_SETTINGS }, sheets: [], reorder: [] };
 }
 
 function loadDb() {
@@ -132,7 +140,9 @@ function loadDb() {
         bills: Array.isArray(saved.bills) ? saved.bills : [],
         aliases: saved.aliases && typeof saved.aliases === 'object' ? saved.aliases : {},
         purchases: Array.isArray(saved.purchases) ? saved.purchases : [],
-        settings: { ...DEFAULT_SETTINGS, ...(saved.settings && typeof saved.settings === 'object' ? saved.settings : {}) }
+        settings: { ...DEFAULT_SETTINGS, ...(saved.settings && typeof saved.settings === 'object' ? saved.settings : {}) },
+        sheets: Array.isArray(saved.sheets) ? saved.sheets : [],
+        reorder: Array.isArray(saved.reorder) ? saved.reorder : []
       };
     } catch (err) {
       // Keep the broken file for inspection and start again from the source data.
@@ -223,13 +233,78 @@ function similarity(a, b) {
 // Grouping by the unique phonetic brand means "Dolo" is scored once, not once per Dolo item.
 let buckets = new Map();
 let searchText = [];      // lowercase "name|brand|salt" per item, for /api/stock
+let matchStrength = [];   // per item: its strength, else the first dose in its brand ("Moxybless CV 500mg/125mg" -> "500")
+let variantTokens = [];   // per item: short letter words after the first one ("Ebram M" -> ["m"], "Montair LC" -> ["lc"])
+
+// What people say for a brand. The catalogue's brand field often carries the dose and the form
+// ("Moxybless CV 500mg/125mg", "Clingen Plus Suppository"); nobody says those words, so the
+// matching key leaves them out. A number without a unit stays ("Liv 52").
+const DOSE_IN_BRAND = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|gm|ml|iu|%)(?:\s*\/\s*\d*(?:\.\d+)?\s*(?:mg|mcg|g|gm|ml|iu|%)?)*/gi;
+const FORM_IN_BRAND = /\b(?:tablets?|capsules?|syrup|suspension|injection|suppository|suppositories|cream|gel|ointment|lotion|drops?|solution|cartridge|inhaler|spray|powder|sachet|vial|infusion)\b/gi;
+function spokenBrand(brand) {
+  const raw = String(brand || '');
+  const s = raw.replace(DOSE_IN_BRAND, ' ').replace(FORM_IN_BRAND, ' ').replace(/\s+/g, ' ').trim();
+  return s || raw;
+}
+function effectiveStrength(item) {
+  if (item.strength) return String(item.strength);
+  const m = /\b(\d+(?:\.\d+)?)\s*(?:mg|mcg|iu)\b/i.exec(String(item.brand || ''));
+  return m ? m[1] : '';
+}
+
+// A spoken strength as digits with its decimal point ("0.5" stays "0.5", "650mg" -> "650").
+function cleanStrength(v) {
+  return String(v == null ? '' : v).replace(/[^\d.]/g, '').replace(/^\.+|\.+$/g, '');
+}
+
+// Hindi letter names as speech recognition writes them ("पी" -> "pi", "एमआर" -> "emar").
+const LETTER_NAMES = { a: ['e', 'ae'], b: ['bi', 'bee'], c: ['si', 'see'], d: ['di', 'dee'], e: ['i', 'ee'], f: ['ef', 'eff'],
+  g: ['ji', 'jee'], h: ['ech', 'aich', 'ach'], i: ['ai', 'aai'], j: ['je', 'jay'], k: ['ke', 'kay'], l: ['el'], m: ['em'],
+  n: ['en'], o: ['o', 'oh'], p: ['pi', 'pee'], q: ['kyu', 'kyoo'], r: ['ar', 'aar'], s: ['es', 'ess'], t: ['ti', 'tee'],
+  u: ['yu', 'you'], v: ['vi', 'vee'], w: ['dablyu', 'dabalyu', 'dablu'], x: ['eks', 'ex'], y: ['vai', 'wai', 'why'], z: ['jed', 'zed', 'zee'] };
+const LETTER_BY_NAME = Object.entries(LETTER_NAMES).flatMap(([l, names]) => names.map(n => [n, l]))
+  .sort((a, b) => b[0].length - a[0].length);
+// "emar" -> "mr", "elsi" -> "lc", "pi" -> "p"; null when the word is not made of letter names.
+function letterNamesToLetters(word) {
+  const memo = new Map();
+  const walk = i => {
+    if (i === word.length) return '';
+    if (memo.has(i)) return memo.get(i);
+    let out = null;
+    for (const [name, letter] of LETTER_BY_NAME) {
+      if (word.startsWith(name, i)) { const rest = walk(i + name.length); if (rest !== null) { out = letter + rest; break; } }
+    }
+    memo.set(i, out);
+    return out;
+  };
+  return word.length >= 2 ? walk(0) : null;
+}
+
+// Short letter words after the first word: the part of a name that tells variants apart
+// ("Ebram M", "Huminsulin N", "Montair LC"). For spoken words each entry is [as said, as letters]
+// ("pi" -> ["pi", "p"], "emar" -> ["emar", "mr"]) and either form may match.
+function shortTokens(text, spoken) {
+  const words = String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(1);
+  const out = [];
+  for (const w of words) {
+    if (!/^[a-z]+$/.test(w)) continue;
+    if (!spoken) { if (w.length <= 3) out.push(w); continue; }
+    const letters = letterNamesToLetters(w);
+    const alt = letters && letters.length <= 3 ? letters : null;
+    if (w.length <= 3 || alt) out.push([w, alt || w]);
+  }
+  return out;
+}
 
 // Put one item (at position i in db.stock) into the id map, the search text and the brand buckets.
 function indexItem(item, i) {
   byId.set(item.id, item);
   indexById.set(item.id, i);
   searchText[i] = `${item.name}|${item.brand}|${item.salt}`.toLowerCase();
-  const p = phon(item.brand);
+  const said = spokenBrand(item.brand);
+  matchStrength[i] = effectiveStrength(item);
+  variantTokens[i] = shortTokens(said, false);
+  const p = phon(said);
   if (!p) return;
   const key = p.slice(0, 2);
   if (!buckets.has(key)) buckets.set(key, new Map());
@@ -244,6 +319,8 @@ function buildIndex() {
   byId = new Map();
   indexById = new Map();
   searchText = new Array(db.stock.length);
+  matchStrength = new Array(db.stock.length);
+  variantTokens = new Array(db.stock.length);
   db.stock.forEach(indexItem);
   console.log(`[index] ${db.stock.length} items, ${buckets.size} buckets, built in ${Date.now() - t0} ms`);
   buildSaltIndex();
@@ -366,6 +443,29 @@ function resolveIngredient(q) {
   return best;
 }
 
+// Manufacturer name in lowercase ("Cipla Ltd" -> "cipla ltd"), and a cleaned "maker=" search value.
+const makerOf = item => String(item.maker || '').toLowerCase();
+const makerPrefix = v => String(v || '').toLowerCase().replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+// Brands that contain an ingredient (GET /api/salt). In stock first, then plain (single-ingredient)
+// medicines before combinations, then cheapest. Returns { ingredient, strength, total, plainTotal, items }.
+function saltSearch(q, strength, makerValue, limit) {
+  const maker = makerPrefix(makerValue);
+  const ingredient = resolveIngredient(q);
+  if (!ingredient) return { ingredient: null, strength, total: 0, plainTotal: 0, items: [] };
+  const doseOk = amount => !strength || amount === strength + 'mg' || amount.startsWith(strength + 'mg/');
+  const found = (byIngredient.get(ingredient) || []).filter(i =>
+    saltOf[i].parts.some(part => part.name === ingredient && doseOk(part.amount)) &&
+    (!maker || makerOf(db.stock[i]).startsWith(maker)));
+  found.sort((a, b) =>
+    (db.stock[b].stock > 0) - (db.stock[a].stock > 0) ||
+    (saltOf[a].parts.length === 1 ? 0 : 1) - (saltOf[b].parts.length === 1 ? 0 : 1) ||
+    db.stock[a].price - db.stock[b].price);
+  const items = found.slice(0, limit).map(i => ({ ...db.stock[i], saltKey: saltOf[i].key }));
+  const plainTotal = found.filter(i => saltOf[i].parts.length === 1).length;   // single-ingredient only
+  return { ingredient, strength, total: found.length, plainTotal, items };
+}
+
 // Price of one tablet/unit, so packs of different sizes can be compared fairly.
 const unitPrice = item => item.price / (item.packSize || 1);
 
@@ -462,6 +562,136 @@ function sameCustomer(name, other) {
   return !!a && !!b && a[0] === b[0] && similarity(a, b) >= 0.8;
 }
 
+/* ------------------------------------------------------------------ *
+ * 3e. Batches and FEFO (first expiring, first out)
+ * ------------------------------------------------------------------ */
+
+// An item's batches: [{ batch, expiry, qty }]. Items whose stock never changed here (most of the
+// ~2.4 lakh catalogue) have no list yet: their batch / expiry / stock count as one batch, so db.json
+// stays small. The list is written the first time the stock changes (stock-in, a bill, an edit).
+function batchesOf(item) {
+  if (Array.isArray(item.batches)) return item.batches;
+  return item.stock > 0 ? [{ batch: item.batch || '', expiry: item.expiry || '', qty: item.stock }] : [];
+}
+function ensureBatches(item) {
+  if (!Array.isArray(item.batches)) item.batches = batchesOf(item).map(b => ({ ...b }));
+  return item.batches;
+}
+const round4 = n => Math.round(n * 10000) / 10000;
+
+// Days until a batch expires (end of its month); null when the expiry is not known.
+function daysLeftOf(expiry, now) {
+  const end = expiryDate(expiry);
+  return end ? Math.floor((end - now) / 86400000) : null;
+}
+const isExpired = (b, now) => { const d = daysLeftOf(b.expiry, now); return d !== null && d < 0; };
+
+// Soonest expiry first; batches without an expiry last.
+function fefo(batches) {
+  return batches.slice().sort((a, b) => {
+    const ea = expiryDate(a.expiry), eb = expiryDate(b.expiry);
+    if (!ea || !eb) return (ea ? 0 : 1) - (eb ? 0 : 1);
+    return ea - eb;
+  });
+}
+
+// Packs that may be sold: every batch that has not expired.
+function sellableQty(item, now) {
+  return round4(batchesOf(item).filter(b => b.qty > 0 && !isExpired(b, now)).reduce((a, b) => a + b.qty, 0));
+}
+
+// After a change: drop empty batches, stock = sum of batches, and the item's batch / expiry show
+// the batch to give next (the first-expiring one that has not expired).
+function syncBatches(item, now) {
+  const list = ensureBatches(item).filter(b => b.qty > 1e-9).map(b => ({ ...b, qty: round4(b.qty) }));
+  item.batches = list;
+  item.stock = round4(list.reduce((a, b) => a + b.qty, 0));
+  const head = fefo(list.filter(b => !isExpired(b, now || Date.now())))[0] || fefo(list)[0];
+  if (head) { item.batch = head.batch; item.expiry = head.expiry; }
+}
+
+// Stock-in: add packs to the batch with this code and expiry (or start a new batch).
+function addToBatch(item, batch, expiry, packs) {
+  const list = ensureBatches(item);
+  const same = list.find(b => b.batch === (batch || '') && b.expiry === (expiry || ''));
+  if (same) same.qty += packs;
+  else list.push({ batch: batch || '', expiry: expiry || '', qty: packs });
+  syncBatches(item);
+}
+
+// A sale: take packs from the first-expiring batches that have not expired. Returns the batches used.
+function takeFefo(item, packs, now) {
+  const used = [];
+  let left = packs;
+  for (const b of fefo(ensureBatches(item).filter(x => x.qty > 0 && !isExpired(x, now)))) {
+    if (left <= 1e-9) break;
+    const take = Math.min(b.qty, left);
+    b.qty -= take;
+    left -= take;
+    used.push({ batch: b.batch, expiry: b.expiry, qty: round4(take) });
+  }
+  syncBatches(item, now);
+  return used;
+}
+
+// A manual stock correction: more goes to the batch to give next; less comes off the oldest first.
+function setStockTo(item, stock, now) {
+  const diff = round4(stock - item.stock);
+  if (!diff) return;
+  const list = ensureBatches(item);
+  if (diff > 0) {
+    const head = fefo(list.filter(b => !isExpired(b, now)))[0];
+    if (head) head.qty += diff; else list.push({ batch: item.batch || '', expiry: '', qty: diff });
+  } else {
+    let left = -diff;
+    for (const b of fefo(list)) { const take = Math.min(b.qty, left); b.qty -= take; left -= take; if (left <= 1e-9) break; }
+  }
+  syncBatches(item, now);
+}
+
+// Expiry status of a batch: expired, within 30 days, within 90 days, fine, or unknown.
+function expiryStatus(daysLeft) {
+  if (daysLeft === null) return 'unknown';
+  return daysLeft < 0 ? 'expired' : daysLeft <= 30 ? 'soon' : daysLeft <= 90 ? 'watch' : 'ok';
+}
+
+const LOW_STOCK = 10;   // the same line as /api/lowstock
+
+// Everything the "parchi check" needs about one item: stock, batches (FEFO), the batch to give,
+// and up to 3 same-salt medicines that are in stock (only when this one cannot be given).
+function availabilityOf(item, now) {
+  const batches = fefo(batchesOf(item).filter(b => b.qty > 1e-9)).map(b => {
+    const daysLeft = daysLeftOf(b.expiry, now);
+    return { batch: b.batch, expiry: b.expiry, qty: round4(b.qty), daysLeft, status: expiryStatus(daysLeft) };
+  });
+  const total = round4(batches.reduce((a, b) => a + b.qty, 0));
+  const sellable = round4(batches.filter(b => b.status !== 'expired').reduce((a, b) => a + b.qty, 0));
+  const status = sellable <= 0 ? (total > 0 ? 'expired' : 'out') : sellable < LOW_STOCK ? 'low' : 'in';
+  const give = batches.find(b => b.status !== 'expired') || null;
+  const alternatives = status === 'out' || status === 'expired' ? sameSaltInStock(item, 3, now) : [];
+  return {
+    id: item.id, name: item.name, brand: item.brand, strength: item.strength, form: item.form, company: item.maker || '',
+    pack: item.pack, packSize: item.packSize, price: item.price, rx: item.rx, salt: item.salt,
+    totalStock: total, sellable, status, batches, give, alternatives
+  };
+}
+
+// Same salt and dose, any form, that can be sold now (not expired): cheapest per unit first.
+function sameSaltInStock(item, limit, now) {
+  const i = indexById.get(item.id);
+  const info = saltOf[i];
+  if (!info || !info.key) return [];
+  return (bySaltKey.get(info.key) || [])
+    .filter(j => j !== i)
+    .map(j => db.stock[j])
+    .map(x => ({ x, sellable: sellableQty(x, now) }))
+    .filter(({ sellable }) => sellable > 0)
+    .sort((a, b) => unitPrice(a.x) - unitPrice(b.x))
+    .slice(0, limit)
+    .map(({ x, sellable }) => ({ id: x.id, name: x.name, company: x.maker || '', price: x.price, pack: x.pack,
+      packSize: x.packSize, form: x.form, stock: sellable, sameSalt: true }));
+}
+
 // "2027-08" -> the last day of that month; "2027-08-15" -> that day. null if missing or unreadable.
 function expiryDate(expiry) {
   const m = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(String(expiry || '').trim());
@@ -497,7 +727,10 @@ function substitutesFor(i, limit) {
 }
 
 // Score every brand in the given buckets against the spoken phonetic key.
-function scoreBuckets(keys, q, strength, out, seen) {
+// Strength: +0.15 when it matches the item's strength (or the dose written in its brand), -0.3 when it differs.
+// Variant letters ("Ebram M" vs "Ebram", "Huminsulin N" vs "R"): -0.08 for each one said but missing, or
+// present but not said (at most -0.16), because the phonetic key alone cannot tell them apart.
+function scoreBuckets(keys, q, strength, spokenTokens, out, seen) {
   for (const key of keys) {
     const group = buckets.get(key);
     if (!group || seen.has(key)) continue;
@@ -506,12 +739,17 @@ function scoreBuckets(keys, q, strength, out, seen) {
       const base = similarity(q, brandPhon);
       if (base < 0.4) continue;   // too different to be useful
       for (const i of idxs) {
-        const item = db.stock[i];
         let score = base;
+        const itemStrength = matchStrength[i];
         if (strength) {
-          if (item.strength === strength) score += 0.15;
-          else if (item.strength) score -= 0.3;
+          if (itemStrength === strength) score += 0.15;
+          else if (itemStrength) score -= 0.3;
         }
+        const mine = variantTokens[i];
+        let miss = 0;
+        for (const [said, asLetters] of spokenTokens) if (!mine.includes(said) && !mine.includes(asLetters)) miss++;
+        for (const t of mine) if (!spokenTokens.some(([said, asLetters]) => said === t || asLetters === t)) miss++;
+        score -= Math.min(miss, 2) * 0.08;
         out.push({ i, score });
       }
     }
@@ -523,18 +761,19 @@ function match(spoken, strength) {
   const results = [];
   if (!q) return results;
 
-  // A shopkeeper-taught alias always wins.
-  const aliasId = db.aliases[q + '|' + strength];
+  // A shopkeeper-taught alias always wins (older aliases were saved with the decimal point removed).
+  const aliasId = db.aliases[q + '|' + strength] || db.aliases[q + '|' + strength.replace(/\D/g, '')];
   const aliasItem = aliasId && byId.get(aliasId);
   if (aliasItem) results.push({ item: aliasItem, score: 1, learned: true });
 
   // Main bucket first; widen to buckets with the same first letter if there are fewer than 5 good hits.
   const scored = [];
   const seen = new Set();
-  scoreBuckets([q.slice(0, 2)], q, strength, scored, seen);
+  const spokenTokens = shortTokens(spoken, true);
+  scoreBuckets([q.slice(0, 2)], q, strength, spokenTokens, scored, seen);
   if (scored.filter(s => s.score >= 0.5).length < 5) {
     const wider = [...buckets.keys()].filter(k => k[0] === q[0]);
-    scoreBuckets(wider, q, strength, scored, seen);
+    scoreBuckets(wider, q, strength, spokenTokens, scored, seen);
   }
 
   // Highest score first; on ties prefer the shorter (simpler) name.
@@ -547,6 +786,354 @@ function match(spoken, strength) {
     results.push({ item, score: Math.round(s.score * 1000) / 1000 });
   }
   return results;
+}
+
+/* ------------------------------------------------------------------ *
+ * 3f. Parchi check: one spoken medicine -> availability
+ * ------------------------------------------------------------------ */
+
+// { spokenName, strength, maker?, qty?, id? } -> { input, status: ok | choose | notfound, availability?, options? }
+// Matching is the same as the bill's: brand match + decide(), a salt name gives its brands, and a
+// spoken company keeps only that company's medicines when it has any.
+function checkOne(x, now) {
+  const input = { spokenName: cleanText(x.spokenName, 80), strength: cleanStrength(x.strength), maker: makerPrefix(x.maker),
+    company: cleanText(x.company, 40), qty: Number(x.qty) > 0 ? round2(Number(x.qty)) : null, unit: x.unit === 'tab' ? 'tab' : 'pack' };
+  if (x.id) {
+    const item = byId.get(String(x.id));
+    if (!item) throw new HttpError(400, `unknown medicine id "${x.id}"`);
+    return { input, status: 'ok', availability: availabilityOf(item, now) };
+  }
+  if (!input.spokenName) return { input, status: 'notfound', options: [] };
+  let results = match(input.spokenName, input.strength);
+  if (input.maker) {
+    const mine = results.filter(r => makerOf(r.item).startsWith(input.maker));
+    if (mine.length) results = mine;
+  }
+  const top = results[0];
+  if (!(top && top.learned)) {
+    const salt = P.matchSaltName(input.spokenName, saltNames);
+    const brandScore = top ? similarity(phon(input.spokenName), phon(top.item.brand)) : 0;
+    if (salt && salt.score >= 0.8 && salt.score >= brandScore) {
+      const found = saltSearch(salt.name, input.strength, input.maker, 5).items;
+      if (found.length) return { input, status: 'choose', salt: salt.name, options: found.map(i => optionOf(i, now)) };
+    }
+  }
+  const d = P.decide(results, input);
+  if (d.status === 'ok') return { input, status: 'ok', availability: availabilityOf(d.item, now) };
+  return { input, status: d.status, options: (d.options || []).map(i => optionOf(i, now)) };
+}
+const optionOf = (item, now) => ({ id: item.id, name: item.name, company: item.maker || '', price: item.price,
+  pack: item.pack, packSize: item.packSize, strength: item.strength, form: item.form, stock: sellableQty(item, now) });
+
+/* ------------------------------------------------------------------ *
+ * 3g. Voice sheets (purchase lists): cleaning, totals, stock-in, CSV and XLSX export
+ * ------------------------------------------------------------------ */
+
+const num = v => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) ? null : round2(Number(v)));
+
+// Keep only clean fields from a sheet sent by the browser.
+function cleanSheet(body) {
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'sheet must be an object');
+  const rows = Array.isArray(body.rows) ? body.rows : [];
+  if (rows.length > 500) throw new HttpError(400, 'at most 500 rows');
+  return {
+    title: cleanText(body.title, 80) || 'Purchase',
+    supplier: cleanText(body.supplier, 80),
+    rows: rows.map((r, n) => {
+      r = r && typeof r === 'object' ? r : {};
+      const expiry = String(r.expiry || '');
+      if (expiry && !EXPIRY_RE.test(expiry)) throw new HttpError(400, `row ${n + 1}: expiry must look like 2028-03`);
+      const qty = num(r.qty);
+      if (qty !== null && qty < 0) throw new HttpError(400, `row ${n + 1}: qty must be 0 or more`);
+      return {
+        name: cleanText(r.name, 80), strength: cleanText(r.strength, 20), itemId: byId.has(String(r.itemId)) ? String(r.itemId) : '',
+        isNew: r.isNew === true, company: cleanText(r.company, 60), batch: cleanText(r.batch, 30).toUpperCase(), expiry,
+        qty, unit: r.unit === 'tab' ? 'tab' : 'pack', unitWord: cleanText(r.unitWord, 20),
+        mrp: num(r.mrp) > 0 ? num(r.mrp) : null, rate: num(r.rate) > 0 ? num(r.rate) : null
+      };
+    })
+  };
+}
+
+function nextSheetId() {
+  const max = db.sheets.reduce((m, x) => Math.max(m, +String(x.id).replace(/\D/g, '') || 0), 0);
+  return 'SH' + String(max + 1).padStart(4, '0');
+}
+
+const rowAmount = r => (r.qty > 0 && r.rate > 0 ? round2(r.qty * r.rate) : null);
+function sheetTotals(sheet) {
+  return {
+    qty: round2(sheet.rows.reduce((a, r) => a + (r.qty > 0 ? r.qty : 0), 0)),
+    amount: round2(sheet.rows.reduce((a, r) => a + (rowAmount(r) || 0), 0))
+  };
+}
+
+// "2028-03" -> "Mar 2028"
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function expiryText(expiry) {
+  const m = /^(\d{4})-(\d{2})$/.exec(expiry || '');
+  return m ? `${MONTH_SHORT[+m[2] - 1]} ${m[1]}` : '';
+}
+
+const SHEET_HEAD = ['#', 'Medicine', 'Company', 'Batch', 'Expiry', 'Qty', 'Unit', 'MRP', 'Rate', 'Amount'];
+// One sheet as table rows (strings and numbers), the header first and the totals last.
+function sheetTable(sheet) {
+  const t = sheetTotals(sheet);
+  const rows = sheet.rows.map((r, i) => [i + 1, r.name + (r.isNew && !r.itemId ? ' (new)' : ''), r.company, r.batch,
+    expiryText(r.expiry), r.qty, r.unitWord || (r.unit === 'tab' ? 'tablet' : 'pack'), r.mrp, r.rate, rowAmount(r)]);
+  return [SHEET_HEAD, ...rows, ['', 'Total', '', '', '', t.qty, '', '', '', t.amount]];
+}
+
+function buildCsv(sheet) {
+  const cell = v => {
+    if (v === null || v === undefined) return '';
+    const s = String(v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const head = [`${sheet.title}${sheet.supplier ? ' - ' + sheet.supplier : ''}`];
+  return [head, ...sheetTable(sheet)].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+function sheetFileName(sheet, ext) {
+  const safe = String(sheet.title || 'Sheet').replace(/[^A-Za-z0-9\-]+/g, '_').replace(/^_+|_+$/g, '') || 'Sheet';
+  return `Pharmi_${safe}_${new Date().toISOString().slice(0, 10)}.${ext}`;
+}
+const contentDisposition = name => `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+
+// "Add to stock": every row goes in through the normal stock-in (batch, expiry, price = MRP);
+// rows marked "new item" create the medicine first. Checked completely before anything changes.
+function sheetToStock(sheet) {
+  if (!sheet.rows.length) throw new HttpError(400, 'the sheet is empty');
+  const problems = [];
+  sheet.rows.forEach((r, n) => {
+    const where = `row ${n + 1}`;
+    if (!(r.qty > 0)) problems.push(`${where}: quantity is missing`);
+    if (!r.itemId && !(r.isNew && r.name)) problems.push(`${where}: choose the medicine`);
+    if (!r.itemId && r.isNew && !(r.mrp > 0)) problems.push(`${where}: a new item needs its MRP`);
+  });
+  if (problems.length) throw new HttpError(400, problems.slice(0, 5).join('; '));
+  const created = [];
+  const prepared = sheet.rows.map(r => {
+    let item = r.itemId ? byId.get(r.itemId) : null;
+    if (!item) {
+      const strength = r.strength || ((/\s(\d+(?:\.\d+)?)$/.exec(r.name) || [])[1] || '');
+      const brand = strength ? r.name.replace(new RegExp('\\s*' + strength.replace('.', '\\.') + '$'), '') : r.name;
+      const made = createItem({ brand, strength, price: r.mrp, maker: r.company, form: r.unit === 'tab' ? 'tablet' : 'other' });
+      item = made.item || made.existing;
+      if (made.item) created.push({ id: item.id, name: item.name });
+      r.itemId = item.id;
+    }
+    const extras = { price: r.mrp > 0 ? r.mrp : undefined, batch: r.batch || undefined, expiry: r.expiry || undefined };
+    return { item, qty: r.qty, unit: r.unit, packs: r.unit === 'tab' ? r.qty / item.packSize : r.qty, extras, rate: r.rate };
+  });
+  const purchase = applyStockIn(prepared, sheet.supplier || sheet.title);
+  sheet.addedToStock = { time: purchase.time, purchaseNo: purchase.purchaseNo };
+  return { sheet, purchase, created, stockNow: Object.fromEntries(prepared.map(x => [x.item.id, x.item.stock])) };
+}
+
+/* ---- A small .xlsx writer (Office Open XML in a ZIP), Node built-ins only ---- */
+
+const xmlEscape = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+const colName = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+function buildXlsx(sheet) {
+  const table = sheetTable(sheet);
+  const last = table.length - 1;
+  const rowsXml = table.map((row, r) => {
+    const style = r === 0 || r === last ? ' s="1"' : '';      // bold header and totals
+    const cells = row.map((v, c) => {
+      const ref = colName(c) + (r + 1);
+      if (v === null || v === undefined || v === '') return '';
+      if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"${style}><v>${v}</v></c>`;
+      return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
+    }).join('');
+    return `<row r="${r + 1}">${cells}</row>`;
+  }).join('');
+  const widths = [5, 32, 18, 12, 11, 8, 9, 10, 10, 12].map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const files = [
+    ['[Content_Types].xml', xml + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '</Types>'],
+    ['_rels/.rels', xml + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+      '</Relationships>'],
+    ['xl/workbook.xml', xml + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      `<sheets><sheet name="${xmlEscape(String(sheet.title || 'Sheet').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Sheet')}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', xml + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>'],
+    ['xl/worksheets/sheet1.xml', xml + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+      `<cols>${widths}</cols><sheetData>${rowsXml}</sheetData></worksheet>`],
+    ['xl/styles.xml', xml + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+      '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+      '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>']
+  ];
+  return zipFiles(files.map(([name, text]) => ({ name, data: Buffer.from(text, 'utf8') })));
+}
+
+// CRC-32 (the ZIP / PNG one).
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+// A minimal ZIP writer: each file deflated (method 8), local headers, a central directory and the end record.
+function zipFiles(files) {
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name, 'utf8');
+    const packed = zlib.deflateRawSync(f.data);
+    const crc = crc32(f.data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(8, 8); local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(f.data.length, 22);
+    local.writeUInt16LE(name.length, 26); local.writeUInt16LE(0, 28);
+    parts.push(local, name, packed);
+    const head = Buffer.alloc(46);
+    head.writeUInt32LE(0x02014b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(20, 6); head.writeUInt16LE(0x0800, 8);
+    head.writeUInt16LE(8, 10); head.writeUInt16LE(dosTime, 12); head.writeUInt16LE(dosDate, 14);
+    head.writeUInt32LE(crc, 16); head.writeUInt32LE(packed.length, 20); head.writeUInt32LE(f.data.length, 24);
+    head.writeUInt16LE(name.length, 28); head.writeUInt16LE(0, 30); head.writeUInt16LE(0, 32);
+    head.writeUInt16LE(0, 34); head.writeUInt16LE(0, 36); head.writeUInt32LE(0, 38); head.writeUInt32LE(offset, 42);
+    central.push(head, name);
+    offset += local.length + name.length + packed.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(0, 4); end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16); end.writeUInt16LE(0, 20);
+  return Buffer.concat([...parts, cd, end]);
+}
+
+/* ------------------------------------------------------------------ *
+ * 3h. Bills: build one (checks, FEFO stock), undo one (stock back into its batches)
+ * ------------------------------------------------------------------ */
+
+const UNDO_MS = 30 * 60 * 1000;   // sales can be undone / turned into a bill for 30 minutes
+
+// Check a bill body and, when everything is valid, take the stock (first-expiring good batch first).
+// Returns the bill without its number and time. Throws HttpError (nothing changed) when something is wrong.
+function buildBill(body, now) {
+  const lines = body && body.lines;
+  if (!Array.isArray(lines) || !lines.length) throw new HttpError(400, 'lines must be a non-empty array');
+  if (lines.length > 100) throw new HttpError(400, 'a bill can have at most 100 lines');
+  const type = body.type === 'quick' ? 'quick' : 'bill';
+
+  const prepared = [];
+  const needed = new Map();   // id -> total packs needed across all lines
+  lines.forEach((line, n) => {
+    const item = line && byId.get(String(line.id));
+    if (!item) throw new HttpError(400, 'line ' + (n + 1) + ': unknown medicine id "' + (line && line.id) + '"');
+    const qty = Number(line.qty);
+    if (!(qty > 0) || !Number.isFinite(qty)) throw new HttpError(400, 'line ' + (n + 1) + ': qty must be greater than 0');
+    const unit = line.unit === undefined ? 'pack' : line.unit;
+    if (unit !== 'pack' && unit !== 'tab') throw new HttpError(400, 'line ' + (n + 1) + ': unit must be "pack" or "tab"');
+    const packs = unit === 'tab' ? qty / item.packSize : qty;
+    needed.set(item.id, (needed.get(item.id) || 0) + packs);
+    prepared.push({ item, qty, unit, packs, dosage: cleanDosage(line.dosage) });
+  });
+
+  // Customer, doctor, payment and discount — checked before anything changes. A quick sale is cash, no customer.
+  const customer = type === 'quick' ? '' : typeof body.customer === 'string' ? body.customer.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+  const doctor = type === 'quick' ? '' : cleanText(body.doctor, 60);
+  const paymentMode = type === 'quick' || body.paymentMode === undefined || body.paymentMode === '' ? 'cash' : String(body.paymentMode);
+  if (!PAYMENT_MODES.includes(paymentMode)) throw new HttpError(400, 'paymentMode must be cash, upi, card or udhaar');
+  if (paymentMode === 'udhaar' && !customer) throw new HttpError(400, 'an udhaar bill needs a customer name');
+  const subtotalCheck = round2(prepared.reduce((a, x) => a + round2(x.packs * x.item.price), 0));
+  const discount = type === 'quick' ? null : checkDiscount(body.discount, subtotalCheck);
+
+  // Only batches that have not expired can be sold.
+  for (const [id, packs] of needed) {
+    const item = byId.get(id);
+    const sellable = sellableQty(item, now);
+    if (sellable - packs < -1e-9) {
+      if (item.stock - packs >= -1e-9) {
+        throw new HttpError(409, 'Only expired stock left for ' + item.name + ': ' + round2(sellable) + ' ' + item.pack + '(s) can be sold, ' + round2(packs) + ' needed');
+      }
+      throw new HttpError(409, 'Not enough stock for ' + item.name + ': ' + round2(sellable) + ' ' + item.pack + '(s) available, ' + round2(packs) + ' needed');
+    }
+  }
+
+  // Everything checks out: reduce stock.
+  const defaultRate = Number(db.settings.defaultGstRate) || 0;
+  const billLines = prepared.map(({ item, qty, unit, packs, dosage }) => {
+    const used = takeFefo(item, packs, now);          // first-expiring batch first
+    const first = used[0] || { batch: item.batch || '', expiry: item.expiry || '' };
+    return {
+      id: item.id, name: item.name, qty, unit, price: item.price, amount: round2(packs * item.price),
+      gstRate: item.gstRate === null || item.gstRate === undefined ? defaultRate : item.gstRate,
+      batch: used.length > 1 ? used.map(u => u.batch).filter(Boolean).join(' + ') : first.batch, expiry: first.expiry,
+      batches: used, rx: item.rx, dosage
+    };
+  });
+  // Every total is worked out here from the stock prices — totals sent by the browser are ignored.
+  const money = computeBill(billLines, discount);
+  billLines.forEach((l, i) => Object.assign(l, money.lines[i]));
+  return {
+    type, customer, doctor, paymentMode,
+    discount: discount ? { ...discount, amount: money.discountAmount } : null,
+    lines: billLines,
+    subtotal: money.subtotal, discountAmount: money.discountAmount,
+    taxable: money.taxable, cgst: money.cgst, sgst: money.sgst,
+    roundOff: money.roundOff, total: money.total
+  };
+}
+
+// The batches a bill line took (older bills without the list: its batch / expiry and quantity).
+function lineBatches(line) {
+  const item = byId.get(line.id);
+  if (Array.isArray(line.batches) && line.batches.length) return line.batches;
+  const packs = line.unit === 'tab' && item ? line.qty / (item.packSize || 1) : line.qty;
+  return [{ batch: line.batch || '', expiry: line.expiry || '', qty: packs }];
+}
+
+// Undo: every line's stock goes back into the batch it came from.
+function restoreBillStock(bill) {
+  bill.lines.forEach(line => {
+    const item = byId.get(line.id);
+    if (!item) return;
+    lineBatches(line).forEach(b => addToBatch(item, b.batch, b.expiry, b.qty));
+  });
+}
+
+// The opposite of restoreBillStock (used when a conversion fails, so stock ends exactly as before).
+function retakeBillStock(bill) {
+  bill.lines.forEach(line => {
+    const item = byId.get(line.id);
+    if (!item) return;
+    lineBatches(line).forEach(b => {
+      const list = ensureBatches(item);
+      const same = list.find(x => x.batch === (b.batch || '') && x.expiry === (b.expiry || ''));
+      if (same) same.qty -= b.qty;
+    });
+    syncBatches(item);
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -663,6 +1250,60 @@ function addItemToIndexes(item) {
   }
 }
 
+// Add checked stock-in lines ({ item, qty, unit, packs, extras }) to stock, each into its batch,
+// and record the purchase. Returns the purchase.
+function applyStockIn(prepared, supplier) {
+  const lines = prepared.map(({ item, qty, unit, packs, extras, rate }) => {
+    addToBatch(item, extras.batch || '', extras.expiry || '', packs);
+    if (extras.price) item.price = extras.price;
+    const line = { id: item.id, name: item.name, qty, unit, batch: extras.batch || '', expiry: extras.expiry || '', price: extras.price || item.price };
+    if (rate) line.rate = rate;
+    return line;
+  });
+  const lastNo = db.purchases.reduce((max, x) => Math.max(max, x.purchaseNo || 0), 500);
+  const purchase = { purchaseNo: lastNo + 1, time: new Date().toISOString(), supplier: supplier || '', lines };
+  db.purchases.push(purchase);
+  return purchase;
+}
+
+// Create a new medicine from { brand, strength, form, price, ... } (POST /api/items and voice sheets).
+// Returns { item } or { existing } when the same brand + strength + form is already there.
+function createItem(body) {
+  const brand = cleanText(body.brand, 60);
+  if (!brand) throw new HttpError(400, 'brand is required');
+  const strength = cleanText(body.strength, 20);
+  const form = FORMS.includes(String(body.form || '').toLowerCase()) ? String(body.form).toLowerCase() : 'other';
+  const extras = checkExtras(body, '');
+  if (!extras.price) throw new HttpError(400, 'price is required');
+  const packSize = body.packSize === undefined || body.packSize === '' ? 1 : Number(body.packSize);
+  if (!(packSize > 0) || packSize > 10000) throw new HttpError(400, 'packSize must be between 1 and 10000');
+  const stock = body.stock === undefined || body.stock === '' ? 0 : Number(body.stock);
+  if (!(stock >= 0) || !Number.isFinite(stock)) throw new HttpError(400, 'stock must be 0 or more');
+  if (body.rx !== undefined && body.rx !== null && body.rx !== true && body.rx !== false) {
+    throw new HttpError(400, 'rx must be true, false or null');
+  }
+  // Same brand + strength + form already there? Tell the caller which one.
+  const same = db.stock.find(x => x.brand.toLowerCase() === brand.toLowerCase() &&
+    String(x.strength || '').toLowerCase() === strength.toLowerCase() && (x.form || 'other') === form);
+  if (same) return { existing: same };
+  const nice = /[A-Z]/.test(brand) ? brand : titleWords(brand);
+  const item = normaliseItem({
+    id: nextItemId(),
+    name: [nice, strength, form !== 'other' ? form.charAt(0).toUpperCase() + form.slice(1) : ''].filter(Boolean).join(' '),
+    brand: nice, strength, form,
+    salt: cleanText(body.salt, 200),
+    pack: cleanText(body.pack, 20).toLowerCase() || 'pack',
+    packSize, price: extras.price, stock,
+    batch: extras.batch || '', expiry: extras.expiry || '',
+    rx: body.rx === true || body.rx === false ? body.rx : null,
+    maker: cleanText(body.maker, 60),
+    gstRate: body.gstRate
+  });
+  addItemToIndexes(item);
+  console.log(`[items] added ${item.id} ${item.name}`);
+  return { item };
+}
+
 // Split one CSV line, with "quoted, values" and "" for a quote.
 function splitCsvLine(line) {
   const out = [];
@@ -754,19 +1395,7 @@ async function handleApi(req, res, url) {
       return { item, qty, unit, packs: unit === 'tab' ? qty / item.packSize : qty, extras: checkExtras(line, where) };
     });
     // Everything is valid: apply it.
-    const purchaseLines = prepared.map(({ item, qty, unit, packs, extras }) => {
-      item.stock = Math.round((item.stock + packs) * 10000) / 10000;
-      Object.assign(item, extras);
-      return { id: item.id, name: item.name, qty, unit, batch: extras.batch || '', expiry: extras.expiry || '', price: extras.price || item.price };
-    });
-    const lastNo = db.purchases.reduce((max, x) => Math.max(max, x.purchaseNo || 0), 500);
-    const purchase = {
-      purchaseNo: lastNo + 1,
-      time: new Date().toISOString(),
-      supplier: cleanText(body.supplier, 60),
-      lines: purchaseLines
-    };
-    db.purchases.push(purchase);
+    const purchase = applyStockIn(prepared, cleanText(body.supplier, 60));
     await saveNow();
     // Also tell the app the new stock of each item ("Telma 40 ab 32 patte").
     return sendJson(res, 201, { ...purchase, stockNow: Object.fromEntries(prepared.map(x => [x.item.id, x.item.stock])) });
@@ -804,40 +1433,9 @@ async function handleApi(req, res, url) {
   // POST /api/items — a medicine that is not in the list yet
   if (method === 'POST' && p === '/api/items') {
     const body = await readJson(req);
-    const brand = cleanText(body.brand, 60);
-    if (!brand) throw new HttpError(400, 'brand is required');
-    const strength = cleanText(body.strength, 20);
-    const form = FORMS.includes(String(body.form || '').toLowerCase()) ? String(body.form).toLowerCase() : 'other';
-    const extras = checkExtras(body, '');
-    if (!extras.price) throw new HttpError(400, 'price is required');
-    const packSize = body.packSize === undefined || body.packSize === '' ? 1 : Number(body.packSize);
-    if (!(packSize > 0) || packSize > 10000) throw new HttpError(400, 'packSize must be between 1 and 10000');
-    const stock = body.stock === undefined || body.stock === '' ? 0 : Number(body.stock);
-    if (!(stock >= 0) || !Number.isFinite(stock)) throw new HttpError(400, 'stock must be 0 or more');
-    if (body.rx !== undefined && body.rx !== null && body.rx !== true && body.rx !== false) {
-      throw new HttpError(400, 'rx must be true, false or null');
-    }
-    // Same brand + strength + form already there? Tell the app which one.
-    const same = db.stock.find(x => x.brand.toLowerCase() === brand.toLowerCase() &&
-      String(x.strength || '').toLowerCase() === strength.toLowerCase() && (x.form || 'other') === form);
-    if (same) return sendJson(res, 409, { error: `${same.name} is already in the list`, id: same.id, item: same });
-
-    const nice = /[A-Z]/.test(brand) ? brand : titleWords(brand);
-    const item = normaliseItem({
-      id: nextItemId(),
-      name: [nice, strength, form !== 'other' ? form.charAt(0).toUpperCase() + form.slice(1) : ''].filter(Boolean).join(' '),
-      brand: nice, strength, form,
-      salt: cleanText(body.salt, 200),
-      pack: cleanText(body.pack, 20).toLowerCase() || 'pack',
-      packSize, price: extras.price, stock,
-      batch: extras.batch || '', expiry: extras.expiry || '',
-      rx: body.rx === true || body.rx === false ? body.rx : null,
-      maker: cleanText(body.maker, 60),
-      gstRate: body.gstRate
-    });
-    addItemToIndexes(item);
+    const { item, existing } = createItem(body);
+    if (existing) return sendJson(res, 409, { error: `${existing.name} is already in the list`, id: existing.id, item: existing });
     await saveNow();
-    console.log(`[items] added ${item.id} ${item.name}`);
     return sendJson(res, 201, item);
   }
 
@@ -874,7 +1472,18 @@ async function handleApi(req, res, url) {
       changes.gstRate = body.gstRate === null || body.gstRate === '' ? null : Number(body.gstRate);
     }
     if (!Object.keys(changes).length) throw new HttpError(400, 'nothing to change');
-    Object.assign(item, changes);
+    const { stock: newStock, batch: newBatch, expiry: newExpiry, ...rest } = changes;
+    Object.assign(item, rest);
+    // Batch / expiry correct the batch given next; a stock correction goes through the batches too.
+    if (newBatch !== undefined || newExpiry !== undefined) {
+      const list = ensureBatches(item);
+      const head = fefo(list)[0];
+      if (head) { if (newBatch !== undefined) head.batch = newBatch; if (newExpiry !== undefined) head.expiry = newExpiry; }
+      if (newBatch !== undefined) item.batch = newBatch;
+      if (newExpiry !== undefined) item.expiry = newExpiry;
+      if (head) syncBatches(item);
+    }
+    if (newStock !== undefined) setStockTo(item, newStock, Date.now());
     await saveNow();
     return sendJson(res, 200, item);
   }
@@ -898,81 +1507,76 @@ async function handleApi(req, res, url) {
   if (method === 'GET' && p === '/api/match') {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) throw new HttpError(400, 'q is required');
-    const strength = (url.searchParams.get('strength') || '').replace(/\D/g, '');
+    const strength = cleanStrength(url.searchParams.get('strength'));
     return sendJson(res, 200, { q, strength, results: match(q, strength) });
   }
 
-  // POST /api/bills — all-or-nothing: validate every line before touching stock
+  // POST /api/bills — all-or-nothing: validate every line before touching stock.
+  // type "quick" = a counter sale ("Kitna hua?"): cash, no customer bill; "bill" (default) = a customer bill.
   if (method === 'POST' && p === '/api/bills') {
     const body = await readJson(req);
-    const lines = body && body.lines;
-    if (!Array.isArray(lines) || !lines.length) throw new HttpError(400, 'lines must be a non-empty array');
-    if (lines.length > 100) throw new HttpError(400, 'a bill can have at most 100 lines');
-
-    const prepared = [];
-    const needed = new Map();   // id -> total packs needed across all lines
-    lines.forEach((line, n) => {
-      const item = line && byId.get(String(line.id));
-      if (!item) throw new HttpError(400, `line ${n + 1}: unknown medicine id "${line && line.id}"`);
-      const qty = Number(line.qty);
-      if (!(qty > 0) || !Number.isFinite(qty)) throw new HttpError(400, `line ${n + 1}: qty must be greater than 0`);
-      const unit = line.unit === undefined ? 'pack' : line.unit;
-      if (unit !== 'pack' && unit !== 'tab') throw new HttpError(400, `line ${n + 1}: unit must be "pack" or "tab"`);
-      const packs = unit === 'tab' ? qty / item.packSize : qty;
-      needed.set(item.id, (needed.get(item.id) || 0) + packs);
-      prepared.push({ item, qty, unit, packs, dosage: cleanDosage(line.dosage) });
-    });
-
-    // Customer, doctor, payment and discount — checked before anything changes.
-    const customer = typeof body.customer === 'string' ? body.customer.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
-    const doctor = cleanText(body.doctor, 60);
-    const paymentMode = body.paymentMode === undefined || body.paymentMode === '' ? 'cash' : String(body.paymentMode);
-    if (!PAYMENT_MODES.includes(paymentMode)) throw new HttpError(400, 'paymentMode must be cash, upi, card or udhaar');
-    if (paymentMode === 'udhaar' && !customer) throw new HttpError(400, 'an udhaar bill needs a customer name');
-    const subtotalCheck = round2(prepared.reduce((a, x) => a + round2(x.packs * x.item.price), 0));
-    const discount = checkDiscount(body.discount, subtotalCheck);
-
-    for (const [id, packs] of needed) {
-      const item = byId.get(id);
-      if (item.stock - packs < -1e-9) {
-        throw new HttpError(409, `Not enough stock for ${item.name}: ${round2(item.stock)} ${item.pack}(s) available, ${round2(packs)} needed`);
-      }
-    }
-
-    // Everything checks out: reduce stock and record the bill.
-    const defaultRate = Number(db.settings.defaultGstRate) || 0;
-    const billLines = prepared.map(({ item, qty, unit, packs, dosage }) => {
-      item.stock = Math.round((item.stock - packs) * 10000) / 10000;
-      return {
-        id: item.id, name: item.name, qty, unit, price: item.price, amount: round2(packs * item.price),
-        gstRate: item.gstRate === null || item.gstRate === undefined ? defaultRate : item.gstRate,
-        batch: item.batch || '', expiry: item.expiry || '', rx: item.rx, dosage
-      };
-    });
-    // Every total is worked out here from the stock prices — totals sent by the browser are ignored.
-    const money = computeBill(billLines, discount);
-    billLines.forEach((l, i) => Object.assign(l, money.lines[i]));
+    const made = buildBill(body, Date.now());
     const lastNo = db.bills.reduce((max, b) => Math.max(max, b.billNo || 0), 1000);
-    const bill = {
-      billNo: lastNo + 1,
-      time: new Date().toISOString(),
-      customer, doctor, paymentMode,
-      discount: discount ? { ...discount, amount: money.discountAmount } : null,
-      lines: billLines,
-      subtotal: money.subtotal, discountAmount: money.discountAmount,
-      taxable: money.taxable, cgst: money.cgst, sgst: money.sgst,
-      roundOff: money.roundOff, total: money.total
-    };
+    const bill = { billNo: lastNo + 1, time: new Date().toISOString(), ...made };
     db.bills.push(bill);
     await saveNow();
     return sendJson(res, 201, bill);
   }
 
-  // GET /api/bills/today — server local date, newest first
+  // DELETE /api/bills/:no — undo a sale from the last 30 minutes: it is removed and its stock goes back
+  // into the very batches it came from. POST /api/bills/:no/convert — "Bill do": a quick sale becomes a
+  // customer bill (same number); its old stock goes back first, so nothing is taken twice.
+  if (p.startsWith('/api/bills/') && p !== '/api/bills/today') {
+    const [noText, action] = p.slice('/api/bills/'.length).split('/');
+    const bill = db.bills.find(b => String(b.billNo) === noText);
+    if (!bill) throw new HttpError(404, 'bill ' + noText + ' not found');
+    if (method === 'DELETE' && !action) {
+      if (Date.now() - new Date(bill.time).getTime() > UNDO_MS) throw new HttpError(409, 'only sales from the last 30 minutes can be undone');
+      restoreBillStock(bill);
+      db.bills = db.bills.filter(b => b !== bill);
+      await saveNow();
+      return sendJson(res, 200, { ok: true, billNo: bill.billNo, stockNow: Object.fromEntries(bill.lines.filter(l => byId.has(l.id)).map(l => [l.id, byId.get(l.id).stock])) });
+    }
+    if (method === 'POST' && action === 'convert') {
+      if ((bill.type || 'bill') !== 'quick') throw new HttpError(409, 'only a quick sale can be turned into a bill');
+      const body = await readJson(req);
+      restoreBillStock(bill);
+      let made;
+      try { made = buildBill({ ...body, type: 'bill' }, Date.now()); }
+      catch (err) { retakeBillStock(bill); throw err; }        // nothing changes when the new bill is not valid
+      const converted = { billNo: bill.billNo, time: bill.time, ...made, convertedAt: new Date().toISOString() };
+      db.bills[db.bills.indexOf(bill)] = converted;
+      await saveNow();
+      return sendJson(res, 200, converted);
+    }
+  }
+
+  // GET /api/bills/today — server local date, newest first; how many were quick sales and how many bills
   if (method === 'GET' && p === '/api/bills/today') {
     const today = localDateKey(new Date());
     const bills = db.bills.filter(b => localDateKey(new Date(b.time)) === today).reverse();
-    return sendJson(res, 200, { bills, total: round2(bills.reduce((s, b) => s + b.total, 0)), count: bills.length });
+    const quick = bills.filter(b => b.type === 'quick');
+    return sendJson(res, 200, {
+      bills, total: round2(bills.reduce((s, b) => s + b.total, 0)), count: bills.length,
+      quickCount: quick.length, quickTotal: round2(quick.reduce((s, b) => s + b.total, 0)), billCount: bills.length - quick.length,
+      undoMinutes: UNDO_MS / 60000
+    });
+  }
+
+  // GET /api/top-sellers?limit=8 — the medicines sold most (quantity in packs over all sales), for quick-tap chips
+  if (method === 'GET' && p === '/api/top-sellers') {
+    const limit = clampLimit(url.searchParams.get('limit'), 8);
+    const sold = new Map();
+    db.bills.forEach(b => b.lines.forEach(l => {
+      const item = byId.get(l.id);
+      if (!item) return;
+      const packs = l.unit === 'tab' ? l.qty / (item.packSize || 1) : l.qty;
+      sold.set(l.id, (sold.get(l.id) || 0) + packs);
+    }));
+    const now = Date.now();
+    const items = [...sold].sort((a, b) => b[1] - a[1]).map(([id, packs]) => ({ item: byId.get(id), sold: round2(packs) }))
+      .filter(x => sellableQty(x.item, now) > 0).slice(0, limit);
+    return sendJson(res, 200, { items });
   }
 
   // GET /api/settings, PUT /api/settings — shop details for the printed bill
@@ -1049,10 +1653,12 @@ async function handleApi(req, res, url) {
     const now = Date.now();
     const items = [];
     for (const item of db.stock) {
-      const end = expiryDate(item.expiry);
-      if (!end) continue;                                  // no expiry recorded
-      const left = Math.floor((end - now) / 86400000);
-      if (left <= days) items.push({ ...item, daysLeft: left });
+      for (const b of batchesOf(item)) {                   // every batch that still has stock
+        if (!(b.qty > 0)) continue;
+        const left = daysLeftOf(b.expiry, now);
+        if (left === null) continue;                       // no expiry recorded
+        if (left <= days) items.push({ ...item, batch: b.batch, expiry: b.expiry, batchQty: round4(b.qty), daysLeft: left });
+      }
     }
     items.sort((a, b) => a.daysLeft - b.daysLeft);
     return sendJson(res, 200, { days, total: items.length, items: items.slice(0, limit) });
@@ -1067,7 +1673,7 @@ async function handleApi(req, res, url) {
       if (spoken.length < 1 || spoken.length > 60) throw new HttpError(400, 'spoken must be 1–60 characters');
       if (!phon(spoken)) throw new HttpError(400, 'spoken must contain letters or digits');
       if (!byId.has(String(body.id))) throw new HttpError(400, `unknown medicine id "${body.id}"`);
-      const strength = String(body.strength || '').replace(/\D/g, '');
+      const strength = cleanStrength(body.strength);
       const key = phon(spoken) + '|' + strength;
       db.aliases[key] = String(body.id);
       scheduleSave();
@@ -1091,24 +1697,26 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { names: saltNames });
   }
 
-  // GET /api/salt?q=paracetamol&strength=650 — brands that contain this ingredient
+  // GET /api/salt?q=paracetamol&strength=650[&maker=cipla] — brands that contain this ingredient
+  // (maker: only brands whose manufacturer name starts with it, e.g. "Azithromycin 500 Cipla wala")
   if (method === 'GET' && p === '/api/salt') {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) throw new HttpError(400, 'q is required');
     const strength = (url.searchParams.get('strength') || '').replace(/[^\d.]/g, '');
-    const ingredient = resolveIngredient(q);
-    if (!ingredient) return sendJson(res, 200, { ingredient: null, strength, total: 0, plainTotal: 0, items: [] });
-    const doseOk = amount => !strength || amount === strength + 'mg' || amount.startsWith(strength + 'mg/');
-    const found = (byIngredient.get(ingredient) || []).filter(i =>
-      saltOf[i].parts.some(part => part.name === ingredient && doseOk(part.amount)));
-    // In stock first, then plain (single-ingredient) medicines before combinations, then cheapest.
-    found.sort((a, b) =>
-      (db.stock[b].stock > 0) - (db.stock[a].stock > 0) ||
-      (saltOf[a].parts.length === 1 ? 0 : 1) - (saltOf[b].parts.length === 1 ? 0 : 1) ||
-      db.stock[a].price - db.stock[b].price);
-    const items = found.slice(0, 10).map(i => ({ ...db.stock[i], saltKey: saltOf[i].key }));
-    const plainTotal = found.filter(i => saltOf[i].parts.length === 1).length;   // single-ingredient only
-    return sendJson(res, 200, { ingredient, strength, total: found.length, plainTotal, items });
+    return sendJson(res, 200, saltSearch(q, strength, url.searchParams.get('maker'), 10));
+  }
+
+  // GET /api/company?maker=cipla&limit=20 — a company's medicines that are in stock, most stock first
+  if (method === 'GET' && p === '/api/company') {
+    const maker = makerPrefix(url.searchParams.get('maker'));
+    if (!maker) throw new HttpError(400, 'maker is required');
+    let limit = parseInt(url.searchParams.get('limit'), 10);
+    if (!(limit > 0)) limit = 20;
+    limit = Math.min(limit, 50);
+    const all = db.stock.filter(item => makerOf(item).startsWith(maker));
+    const inStock = all.filter(item => item.stock > 0)
+      .sort((a, b) => b.stock - a.stock || String(a.name || a.brand).localeCompare(String(b.name || b.brand)));
+    return sendJson(res, 200, { maker, total: all.length, inStock: inStock.length, items: inStock.slice(0, limit) });
   }
 
   // GET /api/substitutes/:id — same salt and dose, in stock, cheapest first (max 5)
@@ -1138,6 +1746,95 @@ async function handleApi(req, res, url) {
     const warnings = [...seen].filter(([, items]) => items.size >= 2)
       .map(([ingredient, items]) => ({ ingredient, ids: [...items.keys()], items: [...items.values()] }));
     return sendJson(res, 200, { warnings });
+  }
+
+  // POST /api/check-availability { items: [{ spokenName, strength, maker?, qty?, id? }] } — parchi check
+  if (method === 'POST' && p === '/api/check-availability') {
+    const body = await readJson(req);
+    if (!Array.isArray(body.items) || !body.items.length) throw new HttpError(400, 'items must be a non-empty array');
+    if (body.items.length > 30) throw new HttpError(400, 'at most 30 items');
+    const now = Date.now();
+    return sendJson(res, 200, { results: body.items.map(x => checkOne(x || {}, now)) });
+  }
+
+  // GET /api/reorder — the "to order" list; POST /api/reorder { items: [{ name, id?, qty?, customer? }] } adds to it;
+  // DELETE /api/reorder clears it
+  if (p === '/api/reorder') {
+    if (method === 'GET') return sendJson(res, 200, { items: db.reorder.slice().reverse() });
+    if (method === 'POST') {
+      const body = await readJson(req);
+      if (!Array.isArray(body.items) || !body.items.length) throw new HttpError(400, 'items must be a non-empty array');
+      if (body.items.length > 50) throw new HttpError(400, 'at most 50 items');
+      const time = new Date().toISOString();
+      const added = body.items.map(x => ({
+        name: cleanText(x && x.name, 80) || '?', id: x && byId.has(String(x.id)) ? String(x.id) : '',
+        qty: Number(x && x.qty) > 0 ? round2(Number(x.qty)) : 1, customer: cleanText(x && x.customer, 40), time
+      }));
+      db.reorder.push(...added);
+      if (db.reorder.length > 500) db.reorder.splice(0, db.reorder.length - 500);
+      await saveNow();
+      return sendJson(res, 201, { added });
+    }
+    if (method === 'DELETE') { db.reorder = []; await saveNow(); return sendJson(res, 200, { ok: true }); }
+  }
+
+  // Voice sheets: POST /api/sheets (save; with id = update), GET /api/sheets (recent), GET/DELETE /api/sheets/:id,
+  // GET /api/sheets/:id/export.xlsx | export.csv, POST /api/sheets/:id/stock-in
+  if (p === '/api/sheets' && method === 'POST') {
+    const body = await readJson(req);
+    const clean = cleanSheet(body);
+    let sheet = body.id ? db.sheets.find(x => x.id === String(body.id)) : null;
+    if (sheet && sheet.addedToStock) throw new HttpError(409, 'this sheet was already added to stock and cannot be changed');
+    const now = new Date().toISOString();
+    if (!sheet) {
+      sheet = { id: nextSheetId(), createdAt: now, addedToStock: null };
+      db.sheets.push(sheet);
+      if (db.sheets.length > 200) db.sheets.splice(0, db.sheets.length - 200);
+    }
+    Object.assign(sheet, clean, { updatedAt: now });
+    scheduleSave();                                       // autosave: written shortly after, not on every keystroke
+    return sendJson(res, 200, sheet);
+  }
+  if (p === '/api/sheets' && method === 'GET') {
+    const list = db.sheets.slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 20)
+      .map(x => ({ id: x.id, title: x.title, supplier: x.supplier, count: x.rows.length, total: sheetTotals(x).amount,
+        updatedAt: x.updatedAt, addedToStock: x.addedToStock }));
+    return sendJson(res, 200, { sheets: list });
+  }
+  if (p.startsWith('/api/sheets/')) {
+    const [id, action] = decodeURIComponent(p.slice('/api/sheets/'.length)).split('/');
+    const sheet = db.sheets.find(x => x.id === id);
+    if (!sheet) throw new HttpError(404, `sheet ${id} not found`);
+    if (!action && method === 'GET') return sendJson(res, 200, sheet);
+    if (!action && method === 'DELETE') {
+      db.sheets = db.sheets.filter(x => x !== sheet);
+      await saveNow();
+      return sendJson(res, 200, { ok: true });
+    }
+    if (action === 'export.xlsx' && method === 'GET') {
+      const file = buildXlsx(sheet);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': contentDisposition(sheetFileName(sheet, 'xlsx')),
+        'Content-Length': file.length, 'Cache-Control': 'no-store'
+      });
+      return res.end(file);
+    }
+    if (action === 'export.csv' && method === 'GET') {
+      const file = Buffer.from('\uFEFF' + buildCsv(sheet), 'utf8');   // BOM: Excel then reads ₹ and Hindi correctly
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': contentDisposition(sheetFileName(sheet, 'csv')),
+        'Content-Length': file.length, 'Cache-Control': 'no-store'
+      });
+      return res.end(file);
+    }
+    if (action === 'stock-in' && method === 'POST') {
+      if (sheet.addedToStock) throw new HttpError(409, 'this sheet was already added to stock');
+      const result = sheetToStock(sheet);
+      await saveNow();
+      return sendJson(res, 201, result);
+    }
   }
 
   // POST /api/ai-parse — optional AI parsing, only when a key is configured
@@ -1277,4 +1974,22 @@ process.on('SIGINT', async () => {
 // Start only when run directly (node server.js); tests can require() the salt helpers.
 if (require.main === module) start();
 
-module.exports = { parseSalt, saltKey, canonicalSalt, customerKey, similarity, computeBill };
+// For tools (tools/benchmark.js): load the same stock the server uses (db.json if present, else the
+// source data) and build the matching and salt indexes, without starting the server or writing any file.
+// Shop-taught aliases are left out, so a benchmark measures the matcher itself.
+function loadForTools() {
+  let stock = null, source = '';
+  try {
+    if (fs.existsSync(DB_PATH)) {
+      const saved = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+      if (Array.isArray(saved.stock) && saved.stock.length) { stock = saved.stock.map(normaliseItem); source = 'db.json'; }
+    }
+  } catch { /* unreadable: fall back to the source data */ }
+  if (!stock) ({ source, stock } = loadSource());
+  db = { source, stock, bills: [], aliases: {}, purchases: [], settings: { ...DEFAULT_SETTINGS } };
+  buildIndex();
+  return { source, stock: db.stock, saltNames };
+}
+
+module.exports = { parseSalt, saltKey, canonicalSalt, customerKey, similarity, computeBill,
+  loadForTools, match, saltSearch, zipFiles, crc32 };
