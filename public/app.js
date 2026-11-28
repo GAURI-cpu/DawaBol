@@ -50,6 +50,8 @@
     sheetConfirmNew: false,    // "naya sheet" waits for a yes
     sheetQuestions: [],        // "which Telma?" for sheet rows (kept apart from the bill's questions)
     convertFrom: null,         // "Bill do": the quick sale (bill number) being turned into a customer bill
+    afterSave: null,           // "print karo" / "WhatsApp bhejo" said before saving: done right after the save
+    lastQuick: null,           // the quick sale saved last: { bill, at } ("undo" within 10 s, "bill banao")
     queue: Promise.resolve()   // makes sure one utterance is finished before the next starts
   };
 
@@ -671,6 +673,7 @@
     if (cmd === 'cancel') {
       if (state.newItem) { state.newItem = null; render(); return say(t('cancelled')); }
       if (state.stockIn.length && (state.focus === 'stockin' || !state.lines.length)) { cancelStockIn(); return say(t('stockInCancelled')); }
+      if (state.lines.length) { confirmCtl.ask({ action: 'newBill', destructive: true }); UI.showToast('⚠️ ' + t('confirmAsk'), 'warn'); return say(t('confirmAsk')); }
       resetBill(); return say(t('cancelled'));
     }
     if (cmd === 'cheaper') return swapToCheaper(state.lines[state.lines.length - 1]);
@@ -725,8 +728,13 @@
       $('btn-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent(whatsappText(bill));
       showSavedInvoice(bill);
       stockDirty = true;
-      return say([t('savedSay', { total: money(bill.total) }) + (bill.paymentMode === 'udhaar' ? '.' : '')]
+      say([t('savedSay', { total: money(bill.total) }) + (bill.paymentMode === 'udhaar' ? '.' : '')]
         .concat(bill.paymentMode === 'udhaar' ? [secret(t('udhaarWritten', { name: bill.customer }))] : []));
+      const after = state.afterSave;
+      state.afterSave = null;
+      if (after === 'print') printBill();
+      else if (after === 'whatsapp') shareBill();
+      return;
     }
     if (res.status === 409) {
       // Not enough stock: say what the server said and keep the bill so it can be fixed.
@@ -806,6 +814,26 @@
     // "chup raho" / "dheere bolo" / "awaaz chalu": voice-reply mode, never an order.
     const voiceMode = P.detectVoiceMode(text);
     if (voiceMode) return setVoiceMode(voiceMode, 'voice');
+
+    // A destructive command waits for "haan" (10 s); anything else cancels it and is handled as usual.
+    const answer = confirmCtl.answer(text);
+    if (answer) {
+      if (answer.result === 'yes') return runConfirmed(answer.command);
+      UI.showToast(t('confirmCancelled'), 'info');
+      if (/^(nahi|nahin|no|mat|rehne do|cancel|na)$/.test(P.normalize(text))) return say(t('confirmCancelled'));
+    }
+
+    // One command table for the whole app. Commands that change the sale wait while a question is open,
+    // a parchi check runs or the Sheet tab is shown (those have their own words); screens, help, alerts,
+    // voice modes and today's summary work everywhere.
+    const route = P.routeCommand(text);
+    if (route && !PASS_THROUGH.has(route.action)) {
+      // With a question open only 'haan' / 'ho gaya' (save) and 'agla' (next) may be answers; other commands still run.
+      const busy = state.view === 'sheet' || !!state.check || (state.questions.length > 0 && (route.action === 'save' || route.action === 'next'));
+      if (route.global || !busy) return runVoiceCommand(route);
+    }
+    // An order said on the Stock or Today tab goes to the Bill tab.
+    if (state.view === 'stock' || state.view === 'today') UI.setView('bill');
 
     // On the Sheet tab every utterance is a purchase row or a sheet command.
     if (state.view === 'sheet') return processSheet(text);
@@ -917,7 +945,10 @@
       // Not understood: repeat the pending question, or say so.
       return say(q ? spokenPrompt(q) : t('notUnderstood'));
     }
+    const before = state.lines.map(l => l.key + ':' + l.qty).join(',') + '|' + state.questions.length;
     await addSegments(segments);
+    const changed = state.lines.map(l => l.key + ':' + l.qty).join(',') + '|' + state.questions.length;
+    if (changed === before && !notes.length) { render(); return say(t('notUnderstood')); }   // no command, no medicine
     await finishReply(notes);
   }
 
@@ -2570,6 +2601,7 @@
       expandedKey = cheaperKey = doseEditKey = null;
       stockDirty = true;
       render();
+      state.lastQuick = { bill: res.data, at: Date.now() };
       showSaleToast(res.data, skipped);
       loadTopSellers();
       if (state.view === 'today') loadToday();
@@ -2595,6 +2627,7 @@
 
   // Undo: the sale is deleted and its stock goes back.
   async function undoSale(bill) {
+    if (state.lastQuick && state.lastQuick.bill.billNo === bill.billNo) state.lastQuick = null;
     const res = await api('/api/bills/' + encodeURIComponent(bill.billNo), { method: 'DELETE' });
     $('sale-toast').hidden = true;
     if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
@@ -2636,7 +2669,225 @@
   }
 
   /* ================================================================ *
-   * First load, demo shop details  /* ================================================================ *
+   * Voice commands: one router for the whole app (table in parser.js)
+   * ================================================================ */
+
+  // Destructive commands ("naya bill", "sab hatao", "reset") wait 10 s for "haan".
+  const confirmCtl = P.createConfirm({ ms: 10000 });
+  // Commands with something to fill in: the order flow below already handles them.
+  const PASS_THROUGH = new Set(['customer', 'doctor', 'payment', 'discount', 'stockQuery', 'stockIn']);
+  // Tests can stand in for location.assign (it cannot be replaced in a browser).
+  const assignUrl = url => (window.PharmiTestHooks && window.PharmiTestHooks.assign ? window.PharmiTestHooks.assign(url) : window.location.assign(url));
+  const isStandalone = () => !!((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone);
+
+  // An instant on-screen confirmation for every command.
+  const feedback = text => UI.showToast(text, 'info');
+
+  // Run one recognised command. Returns after the reply.
+  async function runVoiceCommand(r) {
+    const a = r.action;
+    if (a === 'mode') return setVoiceMode(r.mode, 'voice');
+    if (a === 'help') { openHelp(); return say(t('helpSay')); }
+    if (a === 'tab') return openTab(r.view);
+    if (a === 'camera') { feedback('📷 ' + t('cameraMissing')); return say(t('cameraMissing')); }
+    if (r.destructive) {
+      if (a === 'newBill' && !state.lines.length) { resetBill(); feedback(t('newBill')); return say(t('newBill')); }
+      confirmCtl.ask(r);
+      UI.showToast('⚠️ ' + t('confirmAsk'), 'warn');
+      return say(t('confirmAsk'));
+    }
+    if (a === 'expiry') { feedback('🔔 ' + t('alertsTitle')); return openAlerts(true); }
+    if (a === 'expiryShare') return shareExpiry();
+    if (a === 'today') { feedback('📊 ' + t('cmd_today')); return todayCmd(); }
+    if (a === 'check') { UI.setView('bill'); return startCheck(''); }
+    UI.setView('bill');
+    if (a === 'total') return sayTotal();
+    if (a === 'bill') return openBillCmd();
+    if (a === 'save') { feedback('💾 ' + t('cmdSaving')); return counterActive() ? counterNext() : saveBillCmd(); }
+    if (a === 'next') {
+      if (counterActive()) return counterNext();
+      if (state.saved) { resetBill(); feedback(t('newBill')); return say(t('newBill')); }
+      return saveBillCmd();
+    }
+    if (a === 'undo') return undoCmd();
+    if (a === 'print') { feedback('🖨️ ' + t('printing')); return afterSaving('print'); }
+    if (a === 'whatsapp') { feedback('💬 ' + t('whatsappPreparing')); return afterSaving('whatsapp'); }
+  }
+
+  // A destructive command after "haan".
+  async function runConfirmed(r) {
+    if (r.action === 'newBill') { resetBill(); feedback(t('cancelled')); return say(t('cancelled')); }
+    if (r.action === 'reset') {
+      const res = await api('/api/reset', { method: 'POST' });
+      if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+      resetBill();
+      stockDirty = true;
+      if (state.view === 'today') loadToday();
+      UI.showToast(t('resetDone'), 'ok');
+      return say(t('resetDone'));
+    }
+  }
+
+  function sayTotal() {
+    if (!state.lines.length) return say(t('billEmpty'));
+    if (counterActive()) { const part = counterTotalPart(); feedback(t('totalSay', { total: part.text })); return say([part]); }
+    const text = t('totalSay', { total: money(billTotal()) });
+    feedback(text);
+    return say(text);
+  }
+
+  // "Bill banao": Checkout for the current sale, or for the quick sale just saved.
+  async function openBillCmd() {
+    if (state.lines.length) {
+      if (counterActive()) { autoSave.reset(); state.step = 'checkout'; render(); }
+      else if (state.step !== 'checkout') await goCheckout();
+      feedback('🧾 ' + t('cmdBillOpen'));
+      return say(t('cmdBillOpen'));
+    }
+    if (state.lastQuick && Date.now() - state.lastQuick.at < 30 * 60000) {
+      await billFromSale(state.lastQuick.bill);
+      feedback('🧾 ' + t('cmdBillOpen'));
+      return say(t('cmdBillOpen'));
+    }
+    return say(t('billEmpty'));
+  }
+
+  function saveBillCmd() {
+    if (state.saved) return say(t('alreadySaved'));
+    if (!state.lines.length) return say(t('billEmpty'));
+    return confirmBill();
+  }
+
+  // "Undo": the quick sale saved in the last 10 s, else the last line added.
+  async function undoCmd() {
+    if (state.lastQuick && Date.now() - state.lastQuick.at <= 10000) {
+      const sale = state.lastQuick.bill;
+      state.lastQuick = null;
+      await undoSale(sale);
+      return say(t('saleUndone', { total: rupees(sale.total) }));
+    }
+    if (state.lines.length) return runCommand('removeLast');
+    return say(t('nothingToUndo'));
+  }
+
+  // "Print karo" / "WhatsApp bhejo": save first when needed (questions are asked as usual), then act.
+  async function afterSaving(action) {
+    if (state.saved) return action === 'print' ? printBill() : shareBill();
+    state.afterSave = action;
+    if (state.lines.length) return confirmBill();
+    if (state.lastQuick && Date.now() - state.lastQuick.at < 30 * 60000) {
+      await billFromSale(state.lastQuick.bill);
+      return confirmBill();
+    }
+    state.afterSave = null;
+    return say(t('billEmpty'));
+  }
+
+  // The bill on WhatsApp: open the link here; an installed app (or a blocked link) gets a big button.
+  function shareBill() {
+    return openShare($('btn-whatsapp').href);
+  }
+  function openShare(url) {
+    const how = P.shareLink(url, { standalone: isStandalone(), assign: assignUrl });
+    if (how === 'opened') { feedback('💬 ' + t('whatsappReady')); return; }
+    $('share-link').href = url;
+    openModal('share-sheet');
+    say(t('pressButton'));
+  }
+
+  // Today's summary (sensitive: sales).
+  async function todayCmd() {
+    const res = await api('/api/bills/today');
+    if (res.status !== 200) { UI.showToast(res.data.error || t('error'), 'error'); return; }
+    UI.setView('today');
+    const d = res.data;
+    return say(t('todaySay', { total: money(d.total), n: d.count, quick: d.quickCount || 0 }), false, true);
+  }
+
+  // "Stock kholo", "aaj kholo", "settings kholo" ...
+  function openTab(view) {
+    const target = view === 'settings' ? 'today' : view;
+    UI.setView(target);
+    const names = { bill: pref('mainScreen') === 'bill' ? t('tabBill') : t('tabCounter'), stock: t('tabStock'), today: t('tabToday'), sheet: t('tabSheet'), settings: t('settingsTitle') };
+    feedback(names[view] || view);
+    if (view === 'settings') {
+      const card = $('settings-card');
+      if (card && card.scrollIntoView) setTimeout(() => card.scrollIntoView({ block: 'start' }), 50);
+    }
+  }
+
+  // ---- Sheets (help, alerts, share): one open at a time; opening one stops the mic (a dialog) ----
+  function openModal(id) {
+    ['help-sheet', 'alerts-sheet', 'share-sheet'].forEach(x => { $(x).hidden = x !== id; });
+    $('modal-backdrop').hidden = false;
+    if (micCtl) micCtl.stop('dialog');
+    const close = $(id).querySelector('.modal-close');
+    if (close) close.focus();
+  }
+  function closeModals() {
+    ['help-sheet', 'alerts-sheet', 'share-sheet'].forEach(x => { $(x).hidden = true; });
+    $('modal-backdrop').hidden = true;
+  }
+
+  // The "Voice commands" sheet: every command, grouped; tap one to run it.
+  function openHelp() {
+    const box = $('help-list');
+    clear(box);
+    P.helpGroups().forEach(g => {
+      box.appendChild(el('h3', 'help-group', t('helpGroup_' + g.group)));
+      const list = el('div', 'help-items');
+      g.items.forEach(item => {
+        const label = t('cmd_' + item.action) +
+          (item.view ? ': ' + (item.view === 'settings' ? t('settingsTitle') : item.view === 'bill' ? t('tabCounter') : t('tab' + item.view.charAt(0).toUpperCase() + item.view.slice(1))) : '') +
+          (item.mode ? ': ' + t('mode_' + item.mode) : '');
+        const b = button('help-item', null, () => { closeModals(); return processText(item.example); });
+        b.appendChild(el('span', 'help-say', '“' + item.example + '”'));
+        b.appendChild(el('span', 'help-what', label));
+        list.appendChild(b);
+      });
+      box.appendChild(list);
+    });
+    openModal('help-sheet');
+  }
+
+  // The alert centre: expired and expiring batches (90 days) and low stock. The summary is sensitive.
+  let lastAlerts = null;
+  async function openAlerts(speak) {
+    const [exp, low] = await Promise.all([api('/api/expiring?days=90&limit=50'), api('/api/lowstock?limit=30')]);
+    const items = exp.status === 200 ? exp.data.items : [];
+    const lows = low.status === 200 ? low.data.items : [];
+    const expired = items.filter(x => x.daysLeft < 0), soon = items.filter(x => x.daysLeft >= 0);
+    lastAlerts = { expired, soon, lows };
+    const box = $('alerts-body');
+    clear(box);
+    const section = (title, rows, line) => {
+      box.appendChild(el('h3', 'help-group', `${title} (${rows.length})`));
+      const ul = el('ul', 'alert-list');
+      if (!rows.length) ul.appendChild(el('li', 'list-empty', '—'));
+      rows.forEach(x => ul.appendChild(el('li', '', line(x))));
+      box.appendChild(ul);
+    };
+    section('🔴 ' + t('alertsExpired'), expired, x => `${displayName(x)} · ${x.batch || '—'} · ${monthYear(x.expiry)} · ${formatQty(x.batchQty || x.stock)}`);
+    section('🟠 ' + t('alertsSoon'), soon, x => `${displayName(x)} · ${x.batch || '—'} · ${monthYear(x.expiry)} (${t('daysLeft', { n: x.daysLeft })})`);
+    section('⚠️ ' + t('alertsLow'), lows, x => `${displayName(x)} · ${formatQty(x.stock)} ${t('inStock')}`);
+    openModal('alerts-sheet');
+    if (speak) say(t('alertsSay', { expired: expired.length, soon: soon.length, low: lows.length }), false, true);
+  }
+
+  // "Expiry report WhatsApp karo": the same list as text on WhatsApp.
+  async function shareExpiry() {
+    feedback('💬 ' + t('whatsappPreparing'));
+    if (!lastAlerts) await openAlerts(false);
+    const a = lastAlerts;
+    const lines = [t('expiryReportTitle') + ' — ' + new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }), ''];
+    const add = (title, rows, line) => { if (rows.length) { lines.push(title); rows.forEach(x => lines.push('• ' + line(x))); lines.push(''); } };
+    add(t('alertsExpired'), a.expired, x => `${displayName(x)} ${x.batch ? '(' + x.batch + ') ' : ''}${monthYear(x.expiry)}`);
+    add(t('alertsSoon'), a.soon, x => `${displayName(x)} ${x.batch ? '(' + x.batch + ') ' : ''}${monthYear(x.expiry)}`);
+    if (!a.expired.length && !a.soon.length) lines.push(t('alertsNone'));
+    return openShare('https://wa.me/?text=' + encodeURIComponent(lines.join('\n').trim()));
+  }
+
+  /* ================================================================ *
    * First load, demo shop details
    * ================================================================ */
 
@@ -3677,6 +3928,12 @@
     bootCheck();
     setupVoiceControls();
     setupCounterSettings();
+    $('btn-help').addEventListener('click', () => openHelp());
+    $('modal-backdrop').addEventListener('click', closeModals);
+    document.querySelectorAll('.modal-close').forEach(b => b.addEventListener('click', closeModals));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('modal-backdrop').hidden) closeModals(); });
+    $('btn-alerts-share').addEventListener('click', () => enqueue(shareExpiry));
+    $('share-link').addEventListener('click', () => setTimeout(closeModals, 300));
     loadTopSellers();
     $('btn-counter-next').addEventListener('click', () => enqueue(counterNext));
     $('btn-counter-bill').addEventListener('click', () => enqueue(() => { if (state.lines.length) { autoSave.reset(); state.step = 'checkout'; render(); } }));

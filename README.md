@@ -7,6 +7,7 @@ At a busy Indian chemist counter, billing means typing medicine names, strengths
 ## Features
 
 - **"Kitna hua?" counter** (main screen): say the items, see a big total, hear it ("do sau sadsath"). The sale saves itself as a quick sale on "agla", on the next order or after a minute; Undo or "Bill do" for 30 minutes. The Bill screen is one tap away for customers who want a bill.
+- **Fully voice-controlled**: one command table for the whole app — "kitna hua", "bill banao", "UPI se", "print karo", "WhatsApp bhejo", "expiry batao", "aaj ka hisaab", "stock kholo", "undo" and more, matched by sound so small recognition errors still work. "Naya bill" / "reset" ask "Pakka? Haan bolo" first. Say "madad" (or tap ?) to see every command.
 - **Tap to talk**: tap the mic to start, tap to stop; it also stops after 10 s of silence or 60 s at most, and never restarts by itself. Space, Enter and Bluetooth remote keys work too.
 - **Full orders in one sentence**, in Hindi, Hinglish or English: "Dolo 650 do patta, Pan-D ek strip".
 - **Asks instead of guessing**: "Azithral 250 ya 500?", "Kitne patte?"

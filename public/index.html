@@ -449,7 +449,7 @@
       </section>
     </main>
 
-    <!-- ============ Bottom dock: typing line, caption, mic (Bill and Sheet tabs) + tab bar ============ -->
+    <!-- ============ Bottom dock: typing line, caption, mic (every tab: voice works everywhere) + tab bar ============ -->
     <div id="app-dock" class="app-dock">
       <!-- Typing fallback: opened with the keyboard button next to the mic -->
       <form id="type-form" class="type-row" autocomplete="off" hidden>
@@ -468,6 +468,8 @@
           <p id="reply" class="reply"></p>
         </div>
         <div class="mic-row">
+          <!-- "?": every voice command (tap one to run it) -->
+          <button type="button" id="btn-help" class="kbd-btn help-btn" aria-label="Voice commands" data-i18n-aria="helpTitle">?</button>
           <!-- Mic: hold to speak -->
           <span class="mic-wrap">
             <!-- Thin ring: time left until the listening limit -->
@@ -509,6 +511,35 @@
 
     <!-- Status line for errors and short messages (inside the shell, above the dock) -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <!-- Sheets that slide up: voice commands, alerts, WhatsApp button -->
+    <div id="modal-backdrop" class="modal-backdrop" hidden></div>
+    <section id="help-sheet" class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+      <div class="modal-head">
+        <h2 id="help-title" data-i18n="helpTitle">Voice commands</h2>
+        <button type="button" class="modal-close" aria-label="Close" data-i18n-aria="close">×</button>
+      </div>
+      <p class="modal-hint" data-i18n="helpHint">Say any of these, or tap one.</p>
+      <div id="help-list" class="help-list"></div>
+    </section>
+    <section id="alerts-sheet" class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="alerts-title" hidden>
+      <div class="modal-head">
+        <h2 id="alerts-title" data-i18n="alertsTitle">Alerts</h2>
+        <button type="button" class="modal-close" aria-label="Close" data-i18n-aria="close">×</button>
+      </div>
+      <div id="alerts-body" class="alerts-body"></div>
+      <button type="button" id="btn-alerts-share" class="btn btn-outline btn-block"><span data-i18n="cmd_expiryShare">Expiry report on WhatsApp</span></button>
+    </section>
+    <section id="share-sheet" class="modal-sheet share-sheet" role="dialog" aria-modal="true" aria-labelledby="share-title" hidden>
+      <div class="modal-head">
+        <h2 id="share-title" data-i18n="pressButton">Press the button</h2>
+        <button type="button" class="modal-close" aria-label="Close" data-i18n-aria="close">×</button>
+      </div>
+      <a id="share-link" class="btn btn-primary btn-block share-big" href="#" target="_blank" rel="noopener">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1z"/></svg>
+        <span data-i18n="sendWhatsapp">Send on WhatsApp</span>
+      </a>
+    </section>
+
     <!-- After a quick sale is saved: "Saved ₹267 · Undo · Bill do" (10 s) -->
     <div id="sale-toast" class="sale-toast" role="status" aria-live="polite" hidden></div>
   </div>

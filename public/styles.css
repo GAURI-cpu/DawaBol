@@ -505,13 +505,12 @@ button, input, select { font: inherit; color: inherit; }
   border: 1px solid var(--border-input); border-radius: var(--radius); background: var(--surface);
 }
 .type-row input::placeholder, .search-row input::placeholder { color: var(--ink-soft); }
-.app-shell:not([data-view="bill"]):not([data-view="sheet"]) .type-row { display: none; }
 
 .mic-dock {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: var(--s1) var(--s2) var(--s1);
 }
-.app-shell:not([data-view="bill"]):not([data-view="sheet"]) .mic-dock { display: none; }   /* mic on the Bill and Sheet tabs */
+/* The mic is on every tab: "stock kholo", "aaj kholo" and "help" work anywhere. */
 
 /* Caption bubble: what was heard (ink) + the app's reply (smaller, --ink-soft); max 2 lines; fades */
 .caption {
@@ -866,6 +865,32 @@ button, input, select { font: inherit; color: inherit; }
 .mic-ring.counting circle { opacity: 0.85; animation: mic-countdown var(--limit, 60000ms) linear forwards; }
 @keyframes mic-countdown { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 220; } }
 .mic.listening { box-shadow: 0 0 0 4px var(--honey-ring-1), 0 0 18px 6px var(--honey-ring-1); }
+
+/* ---------------- Voice commands: "?" button and the sheets ---------------- */
+.help-btn { grid-column: 1; justify-self: end; margin-right: var(--s4); font-size: 20px; font-weight: 800; color: var(--primary); }
+.modal-backdrop { position: absolute; inset: 0; z-index: 40; background: rgba(58, 42, 20, 0.35); }
+.modal-sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 78%; overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) var(--s3) calc(var(--s3) + env(safe-area-inset-bottom, 0px));
+  background: var(--bg); border-radius: 20px 20px 0 0; box-shadow: 0 -12px 32px var(--shadow-strong);
+  animation: sheet-up 0.18s ease-out;
+}
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s1); }
+.modal-head h2 { font-size: 20px; font-weight: 700; }
+.modal-close { width: var(--tap); height: var(--tap); border: 0; border-radius: var(--radius); background: transparent; font-size: 26px; color: var(--ink-soft); cursor: pointer; }
+.modal-close:hover { background: var(--accent-soft); }
+.modal-hint { color: var(--ink-soft); font-size: 14px; margin-top: -4px; }
+.help-group { font-size: 14px; font-weight: 700; color: var(--ink-soft); margin-top: var(--s1); text-transform: none; }
+.help-items { display: flex; flex-direction: column; gap: 4px; }
+.help-item { display: flex; flex-direction: column; align-items: flex-start; min-height: var(--tap); padding: 6px var(--s2);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); text-align: left; cursor: pointer; }
+.help-item:hover { background: var(--accent-soft); border-color: var(--accent); }
+.help-say { font-weight: 700; color: var(--ink); }
+.help-what { font-size: var(--fs-sm); color: var(--ink-soft); }
+.alerts-body .alert-list { list-style: none; margin: 0; padding: 0; }
+.alert-list li { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.share-big { min-height: 64px; font-size: 20px; }
 
 /* ---------------- Wide screens: the app as a phone in the middle of the page ---------------- */
 @media (min-width: 600px) {

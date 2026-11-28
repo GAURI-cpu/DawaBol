@@ -504,6 +504,85 @@ test('detectCounter: "<item> hatao" removes that item; "last hatao" / "galat" st
 test('detectCounter: an ordinary order is not a counter command', () =>
   eq([P.detectCounter('Dolo do, Pan-D ek'), P.detectCounter('Dolo 650 do patta')], [null, null]));
 
+/* ---------- one voice command router ---------- */
+const actionOf = r => (r ? r.action + (r.view ? ':' + r.view : '') + (r.mode ? ':' + r.mode : '') : null);
+test('routeCommand: every phrase in the command table maps to its action', () => {
+  P.VOICE_COMMANDS.forEach(c => c.say.forEach(phrase => {
+    const want = c.action + (c.view ? ':' + c.view : '') + (c.mode ? ':' + c.mode : '');
+    eq(actionOf(P.routeCommand(phrase)), want, phrase);
+  }));
+});
+test('routeCommand: misspelled / misheard variants still work (1–2 per command)', () => {
+  const variants = {
+    total: ['kitna huaa', 'kitnaa hua'], bill: ['bil banao', 'bill banaao'], save: ['save kro', 'saiv karo'],
+    next: ['agla custmer', 'nekst'], undo: ['wapas kro', 'galath'], newBill: ['naya bil', 'nayaa bill'],
+    print: ['prent karo', 'print nikaalo'], whatsapp: ['watsapp bhejo', 'whatsap karo'],
+    expiryShare: ['expiri report whatsapp karo'], expiry: ['expiri batao', 'kya expair ho raha hai'],
+    today: ['aaj ka hisab', 'aj ki sale'], check: ['parchee check', 'parchi chek'], camera: ['foto lo', 'scan kro'],
+    reset: ['riset karo'], 'tab:stock': ['stok kholo'], 'tab:today': ['aaj kolo'], 'tab:sheet': ['sheet kolo'],
+    'tab:settings': ['setings kholo'], 'tab:bill': ['bil kholo'], 'mode:silent': ['silent mod', 'chup rho'],
+    'mode:discreet': ['dhire bolo'], 'mode:normal': ['bolna suru karo'], help: ['helpp', 'kya kya bol sakte he']
+  };
+  Object.entries(variants).forEach(([want, list]) => list.forEach(v => eq(actionOf(P.routeCommand(v)), want, v)));
+});
+test('routeCommand: arguments — customer, doctor, payment, discount, stock question, stock in', () => {
+  eq([P.routeCommand('Sharma ji ke liye').action, P.routeCommand('Sharma ji ke liye').name], ['customer', 'Sharma ji']);
+  eq(P.routeCommand('customer Sharma').name, 'Sharma');
+  eq([P.routeCommand('doctor Mehta').action, P.routeCommand('Dr Mehta ki parchi').name], ['doctor', 'Dr. Mehta']);
+  ['UPI', 'UPI se', 'cash', 'card', 'udhaar', 'khate mein likh do'].forEach(t => eq(P.routeCommand(t).action, 'payment', t));
+  eq(P.routeCommand('khate mein likh do').mode, 'udhaar');
+  eq([P.routeCommand('discount 10 percent').action, P.routeCommand('20 rupaye kam').value], ['discount', 20]);
+  eq(P.routeCommand('Dolo 650 kitna bacha hai').action, 'stockQuery');
+  eq(P.routeCommand('stock aaya Telma 40 bees patte').action, 'stockIn');
+  eq(P.routeCommand('maal aaya Dolo 650 pachaas patte').action, 'stockIn');
+});
+test('orders are never commands', () => {
+  ['Dolo 650 do patta', 'Pan-D ek strip', 'Dolo do, Pan-D ek', 'Telma 40', 'Azithral 500 ek patta', 'Sharma ji ke liye Dolo do',
+    'UPI se Dolo do patta', 'doctor Mehta Pan D ek strip', 'aur Pan-D ek'].forEach(t => eq(P.routeCommand(t), null, t));
+});
+test('"Sharma ji ke liye Dolo do": not a command; the order sets the customer AND adds Dolo ×2', () => {
+  eq(P.routeCommand('Sharma ji ke liye Dolo do'), null);
+  const c = P.detectCustomer('Sharma ji ke liye Dolo do');
+  eq(c.name, 'Sharma ji');
+  eq(P.parse(c.rest).map(s => [s.spokenName, s.qty]), [['dolo', 2]]);
+});
+test('destructive commands are marked; only "haan" within 10 s proceeds', () => {
+  ['naya bill', 'sab hatao', 'reset'].forEach(t => eq(P.routeCommand(t).destructive, true, t));
+  eq(P.routeCommand('print karo').destructive, false);
+  let now = 0;
+  const c = P.createConfirm({ now: () => now, ms: 10000 });
+  eq(c.answer('haan'), null, 'nothing waiting');
+  c.ask({ action: 'newBill' });
+  now = 9000;
+  eq(c.pending().action, 'newBill');
+  eq(c.answer('haan'), { result: 'yes', command: { action: 'newBill' } }, 'haan in time');
+  eq(c.pending(), null, 'answered');
+  c.ask({ action: 'reset' }); now = 10000;
+  eq(c.answer('Dolo do').result, 'no', 'anything else cancels');
+  c.ask({ action: 'reset' }); now = 20001;
+  eq([c.pending(), c.answer('haan').result], [null, 'expired'], 'too late');
+});
+test('help lists every command (grouped), each with an example to say', () => {
+  const groups = P.helpGroups();
+  const listed = groups.flatMap(g => g.items.map(i => i.action + (i.view ? ':' + i.view : '') + (i.mode ? ':' + i.mode : '')));
+  const all = P.VOICE_COMMANDS.map(c => c.action + (c.view ? ':' + c.view : '') + (c.mode ? ':' + c.mode : ''))
+    .concat(P.ARG_COMMANDS.map(c => c.action));
+  eq(all.filter(a => !listed.includes(a)), [], 'missing from help');
+  eq(groups.every(g => g.items.every(i => i.example)), true, 'examples');
+  groups.forEach(g => g.items.forEach(i => {
+    const r = P.routeCommand(i.example);
+    if (r) eq(r.action, i.action, 'example "' + i.example + '" runs its command');
+  }));
+});
+test('WhatsApp link: location.assign is used (mocked); installed app or a blocked link -> the big button', () => {
+  const calls = [];
+  eq(P.shareLink('https://wa.me/?text=hi', { assign: u => calls.push(u) }), 'opened');
+  eq(calls, ['https://wa.me/?text=hi']);
+  eq(P.shareLink('https://wa.me/?text=hi', { assign: () => { throw new Error('blocked'); } }), 'button');
+  eq(P.shareLink('https://wa.me/?text=hi', { standalone: true, assign: u => calls.push(u) }), 'button');
+  eq(calls.length, 1, 'not opened from the installed app');
+});
+
 /* ---------- voice privacy commands ---------- */
 test('detectVoiceMode: silent / discreet / normal phrases (also Devanagari)', () => {
   ['chup raho', 'silent mode', 'awaaz band', 'आवाज़ बंद'].forEach(t => eq(P.detectVoiceMode(t), 'silent', t));
