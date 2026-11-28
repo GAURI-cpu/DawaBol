@@ -1,5 +1,5 @@
 /*
- * DawaBol server — voice-first billing for Indian chemist shops.
+ * Pharmi server — voice-first billing for Indian chemist shops.
  *
  * Node built-ins only (http, fs, path, url, zlib). No npm packages, no .env, no secret keys.
  * Run:  node server.js          (port = process.env.PORT or 3000)
@@ -17,11 +17,11 @@ const zlib = require('zlib');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
-// DAWABOL_DATA_DIR lets tests run the server on a throw-away copy of the data.
-const DATA_DIR = process.env.DAWABOL_DATA_DIR ? path.resolve(process.env.DAWABOL_DATA_DIR) : path.join(ROOT, 'data');
+// PHARMI_DATA_DIR lets tests run the server on a throw-away copy of the data.
+const DATA_DIR = process.env.PHARMI_DATA_DIR ? path.resolve(process.env.PHARMI_DATA_DIR) : path.join(ROOT, 'data');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 // Where db.json (and db.json.tmp) live: DB_DIR if set, otherwise the data folder above.
-// (Tests set only DAWABOL_DATA_DIR, so their database stays in their throw-away folder.)
+// (Tests set only PHARMI_DATA_DIR, so their database stays in their throw-away folder.)
 const DB_DIR = process.env.DB_DIR ? path.resolve(process.env.DB_DIR) : DATA_DIR;
 fs.mkdirSync(DB_DIR, { recursive: true });   // create it if missing (e.g. a fresh Docker volume)
 const DB_PATH = path.join(DB_DIR, 'db.json');
@@ -1163,8 +1163,8 @@ const TYPES = {
   '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.wav': 'audio/wav'
 };
 
-const PLACEHOLDER = '<!doctype html><html><head><meta charset="utf-8"><title>DawaBol</title></head>' +
-  '<body style="font-family:system-ui,sans-serif;padding:2rem"><h1>DawaBol server is running — UI coming in Step 3</h1>' +
+const PLACEHOLDER = '<!doctype html><html><head><meta charset="utf-8"><title>Pharmi</title></head>' +
+  '<body style="font-family:system-ui,sans-serif;padding:2rem"><h1>Pharmi server is running — UI coming in Step 3</h1>' +
   '<p>Try <a href="/api/health">/api/health</a>.</p></body></html>';
 
 function serveStatic(req, res, url) {
@@ -1201,7 +1201,9 @@ function serveStatic(req, res, url) {
       'Content-Length': st.size
     });
     if (req.method === 'HEAD') return res.end();
-    fs.createReadStream(file).pipe(res);
+    const stream = fs.createReadStream(file);
+    stream.on('error', e => { console.error('[static]', file, e); res.destroy(); });
+    stream.pipe(res);
   });
 }
 
@@ -1219,14 +1221,26 @@ const server = http.createServer(async (req, res) => {
       await handleApi(req, res, url);
     } catch (err) {
       const status = err.status || 500;
-      if (status === 500) console.error('[api]', err);
-      if (!res.headersSent) sendJson(res, status, { error: status === 500 ? 'internal error' : err.message });
+      if (status === 500) console.error('[api]', req.method, url.pathname, err);
+      if (!res.headersSent) sendJson(res, status, { error: status === 500 ? 'Something went wrong' : err.message });
+      else if (!res.writableEnded) res.end();
       // Stop reading an oversized upload once the 413 has been sent.
       if (status === 413) req.resume();
     }
     return;
   }
-  serveStatic(req, res, url);
+  try {
+    serveStatic(req, res, url);
+  } catch (err) {
+    console.error('[static]', req.method, url.pathname, err);
+    if (!res.headersSent) sendJson(res, 500, { error: 'Something went wrong' });
+  }
+});
+
+// A malformed request must never take the server down: answer 400 and close that socket only.
+server.on('clientError', (err, socket) => {
+  if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+  else socket.destroy();
 });
 
 function start() {
@@ -1243,8 +1257,14 @@ function start() {
   buildIndex();
   // 0.0.0.0 so the app is reachable from outside a Docker container.
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`DawaBol running on http://localhost:${PORT} (ready in ${Date.now() - t0} ms)`);
+    console.log(`Pharmi running on http://localhost:${PORT} (ready in ${Date.now() - t0} ms)`);
   });
+}
+
+// Last line of defence: log anything unexpected and keep serving (only when run as the server).
+if (require.main === module) {
+  process.on('uncaughtException', err => console.error('[uncaught]', err));
+  process.on('unhandledRejection', err => console.error('[unhandled rejection]', err));
 }
 
 // Flush pending changes when stopped with Ctrl+C.

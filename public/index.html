@@ -4,8 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#5A3A1E">
-  <meta name="description" content="DawaBol — voice billing for chemist shops">
-  <title>DawaBol</title>
+  <meta name="description" content="Pharmi — the chemist speaks, the bill is done. Voice billing in Hindi, Hinglish and English for Indian chemist shops.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <title>Pharmi — voice billing for chemists</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap">
@@ -13,29 +16,39 @@
 </head>
 <body>
 
-  <!-- App shell: top bar, one scrolling main area, bottom dock (mic + tabs). The page itself never scrolls.
+  <!-- App shell: top bar, one scrolling main area, bottom dock (caption + mic + tabs). The page itself never scrolls.
        On wide screens it is shown as a phone in the middle of the page. -->
   <div id="app-shell" class="app-shell" data-view="bill">
 
-    <!-- ============ Top bar: title, UI language, speech language (one row) ============ -->
+    <!-- ============ Top bar: logo left, one round language button right ============ -->
     <header class="topbar">
       <h1 class="brand">
-        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="currentColor"/><path d="M12 7v10M7 12h10" stroke="#FFE7B8" stroke-width="2.4" stroke-linecap="round"/></svg>
-        <span class="brand-name">DawaBol</span>
+        <img class="brand-mark" src="icon.svg" alt="" width="28" height="28">
+        <span class="brand-name">Pharmi</span>
       </h1>
-      <div id="lang-switch" class="lang-switch" role="group" aria-label="Language">
-        <button type="button" data-lang="en" aria-pressed="false">English</button>
-        <button type="button" data-lang="hinglish" aria-pressed="false">Hinglish</button>
-        <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
+      <!-- Shows "EN" / "Hi" / "हि"; opens a tiny menu. Speech language follows it (override in Settings). -->
+      <div class="lang-wrap">
+        <button type="button" id="lang-btn" class="lang-btn" aria-haspopup="true" aria-expanded="false"
+                aria-controls="lang-switch" aria-label="Language" data-i18n-aria="language">EN</button>
+        <div id="lang-switch" class="lang-menu" role="group" aria-label="Language" hidden>
+          <button type="button" data-lang="en" aria-pressed="false">English</button>
+          <button type="button" data-lang="hinglish" aria-pressed="false">Hinglish</button>
+          <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
+        </div>
       </div>
-      <label class="speech-lang">
-        <span class="speech-lang-label visually-hidden" data-i18n="speechLang">Speech</span>
-        <select id="speech-lang">
-          <option value="hi-IN">hi-IN</option>
-          <option value="en-IN">en-IN</option>
-        </select>
-      </label>
     </header>
+
+    <!-- First load: "Loading medicines…" until /api/health answers; after 10 s a friendly error + Retry -->
+    <div id="boot" class="boot" role="status" aria-live="polite">
+      <div id="boot-loading" class="boot-box">
+        <span class="spinner" aria-hidden="true"></span>
+        <p data-i18n="loadingMeds">Loading medicines…</p>
+      </div>
+      <div id="boot-error" class="boot-box" hidden>
+        <p class="boot-title" data-i18n="serverDown">Server not reachable. Is Pharmi running? (docker compose up)</p>
+        <button type="button" id="btn-retry" class="btn btn-primary"><span data-i18n="retry">Retry</span></button>
+      </div>
+    </div>
 
     <!-- ============ Main area: the only part that scrolls ============ -->
     <main id="main" class="content">
@@ -43,16 +56,15 @@
       <!-- ============ Bill view ============ -->
       <section id="view-bill" class="view" aria-labelledby="tab-bill">
 
-        <!-- "You said": pinned at the top of the main area -->
-        <div class="card heard-card">
-          <p class="eyebrow" data-i18n="youSaid">You said</p>
-          <p id="heard" class="heard" data-i18n="heardEmpty">…</p>
-          <p id="reply" class="reply" aria-live="polite"></p>
-        </div>
-
         <p id="mic-unsupported" class="notice notice-warn" hidden data-i18n="micUnsupported">
           Voice input is not available in this browser. Please type your order, or use Chrome.
         </p>
+
+        <!-- Microphone permission denied: how to allow it, or type instead -->
+        <div id="mic-blocked" class="card mic-blocked" role="alert" hidden>
+          <p data-i18n="micBlocked">Microphone blocked. Click the lock icon in the address bar → Allow microphone, then reload.</p>
+          <button type="button" id="btn-type-instead" class="btn btn-outline"><span data-i18n="typeInstead">You can type instead</span></button>
+        </div>
 
         <!-- Choice questions, e.g. "Azithral 250 or 500?" — filled by app.js -->
         <div id="questions" class="questions" aria-live="polite"></div>
@@ -95,46 +107,58 @@
           </div>
         </div>
 
-        <div class="card bill-card">
-          <!-- "Bill" + the small "Add shop details ›" chip (app.js adds the chip) -->
+        <!-- ===== Step 1 — BILL: only the lines, the total and "Next" ===== -->
+        <div id="bill-card" class="card bill-card">
           <div id="bill-head" class="bill-head">
             <h2 data-i18n="billTitle">Bill</h2>
+            <!-- "Sharma ji · Dr. Mehta" when set (by voice or at checkout) -->
+            <p id="bill-people" class="bill-people" hidden></p>
           </div>
-          <!-- app.js adds the "+ Customer" / "+ Doctor" chips here -->
-          <p id="bill-empty" class="empty-state">
+          <div id="bill-empty" class="empty-state">
             <span class="empty-title" data-i18n="emptyBill">Hold the mic and say your order</span>
             <span class="empty-example" data-i18n="emptyExample">e.g. Dolo 650 do patta, Pan-D ek strip</span>
-          </p>
+            <!-- For anyone without a mic: runs a real order through the normal flow -->
+            <button type="button" id="btn-sample" class="btn btn-outline sample-btn"><span data-i18n="trySample">Try a sample order</span></button>
+          </div>
+          <!-- One row per line; tap a row to change quantity, add a dose or remove it (app.js) -->
           <ul id="bill-lines" class="bill-lines"></ul>
-          <!-- app.js adds the discount / payment row, the GST breakdown and the double-dose warning here -->
-          <!-- Total + Confirm / Cancel: sticky at the bottom of the main area -->
-          <div id="bill-foot" class="bill-foot">
-            <div class="total-row">
-              <span data-i18n="total">Total</span>
-              <strong id="bill-total">₹0.00</strong>
-            </div>
-            <div class="bill-actions">
-              <button type="button" id="btn-cancel" class="btn btn-ghost">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-                <span data-i18n="cancel">Cancel</span>
-              </button>
-              <button type="button" id="btn-confirm" class="btn btn-primary">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-                <span data-i18n="confirm">Confirm bill</span>
-              </button>
+          <!-- Sticky at the bottom of the main area: double-dose line, total, Cancel, Next -->
+          <div id="bill-foot" class="bill-foot" hidden>
+            <div id="dose-warning" class="dose-warning" hidden></div>
+            <div class="foot-row">
+              <div class="total-block">
+                <span class="total-label" data-i18n="total">Total</span>
+                <strong id="bill-total" class="total-value">₹0.00</strong>
+              </div>
+              <button type="button" id="btn-cancel" class="link-btn"><span data-i18n="cancel">Cancel</span></button>
+              <button type="button" id="btn-next" class="btn btn-primary btn-next"><span data-i18n="next">Next →</span></button>
             </div>
           </div>
         </div>
 
+        <!-- ===== Step 2 — CHECKOUT: payment, customer, doctor, discount, tax, Save ===== -->
+        <div id="checkout" class="card checkout-card" hidden>
+          <div class="co-head">
+            <button type="button" id="btn-back" class="back-btn"><span data-i18n="backToBill">‹ Bill</span></button>
+            <h2 data-i18n="checkoutTitle">Checkout</h2>
+          </div>
+          <!-- app.js fills: payment buttons, Customer / Doctor / Discount rows, tax details -->
+          <div id="bill-money" class="bill-money"></div>
+          <div class="co-total">
+            <span data-i18n="total">Total</span>
+            <strong id="checkout-total">₹0.00</strong>
+          </div>
+          <button type="button" id="btn-confirm" class="btn btn-primary btn-block">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            <span data-i18n="saveBill">Save bill</span>
+          </button>
+        </div>
+
         <!-- Shown after a bill is saved -->
         <div id="saved" class="card saved-card" hidden>
-          <p class="saved-title">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>
-            <span data-i18n="savedTitle">Bill saved</span>
-            <span class="saved-no"><span data-i18n="billNo">Bill no.</span> <strong id="saved-billno"></strong></span>
-          </p>
-          <!-- The GST invoice and dosage slip for the saved bill (filled by app.js) -->
-          <div id="saved-invoice" class="saved-invoice"></div>
+          <svg class="saved-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>
+          <p class="saved-title" data-i18n="savedTitle">Bill saved</p>
+          <p class="saved-no"><span data-i18n="billNo">Bill no.</span> <strong id="saved-billno"></strong></p>
           <!-- "Pay with UPI" link + QR (only for UPI bills when a UPI ID is set) -->
           <div id="upi-box" class="upi-box" hidden></div>
           <div class="saved-actions saved-actions-3">
@@ -151,18 +175,12 @@
               <span data-i18n="newBill">New bill</span>
             </button>
           </div>
+          <!-- The GST invoice and dosage slip for the saved bill (filled by app.js), folded away -->
+          <details class="saved-more">
+            <summary data-i18n="viewInvoice">View invoice</summary>
+            <div id="saved-invoice" class="saved-invoice"></div>
+          </details>
         </div>
-
-        <!-- Typing fallback -->
-        <form id="type-form" class="type-row" autocomplete="off">
-          <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type your order</label>
-          <input id="type-input" type="text" inputmode="text" enterkeyhint="send"
-                 placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
-          <button type="submit" id="type-add" class="btn btn-outline">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            <span data-i18n="add">Add</span>
-          </button>
-        </form>
       </section>
 
       <!-- ============ Stock view ============ -->
@@ -212,6 +230,12 @@
 
       <!-- ============ Today view ============ -->
       <section id="view-today" class="view" aria-labelledby="tab-today" hidden>
+        <!-- Shown until the shop details are saved (with a dot on the Today tab) -->
+        <div id="shop-note" class="card shop-note" hidden>
+          <p class="shop-note-title" data-i18n="shopChip">Add shop details</p>
+          <p class="shop-note-text" data-i18n="shopNoteBody">Your shop name, address and GSTIN are printed on every bill.</p>
+          <button type="button" id="btn-shop-settings" class="btn btn-outline"><span data-i18n="openSettings">Settings</span></button>
+        </div>
         <h2 class="view-title" data-i18n="todayTitle">Today's sales</h2>
         <div class="stats">
           <div class="stat">
@@ -226,14 +250,18 @@
         <ul id="today-list" class="list"></ul>
         <h3 class="card-title" data-i18n="purchasesToday">Stock in today</h3>
         <ul id="today-purchases" class="list"></ul>
-        <button type="button" id="btn-reset" class="btn btn-danger-outline">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg>
-          <span data-i18n="reset">Reset demo data</span>
-        </button>
+        <div class="reset-row">
+          <button type="button" id="btn-reset" class="btn btn-danger-outline">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg>
+            <span data-i18n="reset">Reset demo data</span>
+          </button>
+          <span class="demo-note" data-i18n="demoNote">Demo data</span>
+        </div>
 
         <!-- Shop settings: printed on every bill -->
         <div id="settings-card" class="card settings-card">
           <h3 class="card-title" data-i18n="settingsTitle">Shop settings</h3>
+          <button type="button" id="btn-demo-shop" class="btn btn-outline"><span data-i18n="demoShop">Load demo shop details</span></button>
           <div class="form-grid">
             <label class="field field-wide"><span class="field-label" data-i18n="setShopName">Shop name</span>
               <input id="set-shopName" type="text" maxlength="60" autocomplete="organization"></label>
@@ -253,18 +281,46 @@
               <select id="set-paper"><option value="A5">A5</option><option value="80mm">80 mm</option></select></label>
           </div>
           <p class="item-meta" data-i18n="gstNote">Check GST rates with your accountant.</p>
+          <!-- Speech language: follows the UI language unless changed here (kept on this device) -->
+          <label class="field speech-field"><span class="field-label" data-i18n="speechLangLabel">Speech language</span>
+            <select id="speech-lang">
+              <option value="" data-i18n="speechAuto">Automatic (follows language)</option>
+              <option value="hi-IN">हिंदी (hi-IN)</option>
+              <option value="en-IN">English (en-IN)</option>
+            </select></label>
           <button type="button" id="btn-settings-save" class="btn btn-primary"><span data-i18n="saveSettings">Save settings</span></button>
         </div>
       </section>
     </main>
 
-    <!-- ============ Bottom dock: mic (floating, Bill tab only) + tab bar ============ -->
+    <!-- ============ Bottom dock: typing line, caption, mic (Bill tab only) + tab bar ============ -->
     <div id="app-dock" class="app-dock">
-      <!-- Mic: hold to speak. Sits just above the tabs, by the thumb. -->
-      <div class="mic-dock">
-        <button type="button" id="mic" class="mic" aria-label="Hold to speak" data-i18n-aria="holdToSpeak">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      <!-- Typing fallback: opened with the keyboard button next to the mic -->
+      <form id="type-form" class="type-row" autocomplete="off" hidden>
+        <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type your order</label>
+        <input id="type-input" type="text" inputmode="text" enterkeyhint="send"
+               placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
+        <button type="submit" id="type-add" class="btn btn-primary">
+          <span data-i18n="add">Add</span>
         </button>
+      </form>
+
+      <div class="mic-dock">
+        <!-- What was heard + the app's reply: a slim bubble right above the mic, fades after 6 s -->
+        <div id="caption" class="caption" aria-live="polite" hidden>
+          <p id="heard" class="heard" data-i18n="heardEmpty">…</p>
+          <p id="reply" class="reply"></p>
+        </div>
+        <div class="mic-row">
+          <!-- Mic: hold to speak -->
+          <button type="button" id="mic" class="mic" aria-label="Hold to speak" data-i18n-aria="holdToSpeak">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          </button>
+          <button type="button" id="btn-keyboard" class="kbd-btn" aria-expanded="false" aria-controls="type-form"
+                  aria-label="Type instead" data-i18n-aria="typeToggle">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M6.5 14h11"/></svg>
+          </button>
+        </div>
         <p id="mic-label" class="mic-label" data-i18n="holdToSpeak">Hold to speak</p>
       </div>
 
@@ -278,7 +334,10 @@
           <span data-i18n="tabStock">Stock</span>
         </button>
         <button type="button" id="tab-today" data-view="today">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+          <span class="tab-icon">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+            <span id="today-dot" class="tab-dot" hidden></span>
+          </span>
           <span data-i18n="tabToday">Today</span>
         </button>
       </nav>
@@ -289,7 +348,7 @@
   </div>
 
   <!-- Shown under the phone frame on wide screens only -->
-  <p class="shell-caption" aria-hidden="true">DawaBol — voice billing for chemists</p>
+  <p class="shell-caption" aria-hidden="true">Pharmi — voice billing for chemists</p>
 
   <!-- What gets printed: filled by app.js just before window.print() -->
   <div id="print-area" class="print-area" aria-hidden="true"></div>

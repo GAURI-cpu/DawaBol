@@ -1,11 +1,11 @@
 /*
- * ui.js — screen behaviour only: tabs, UI language, toasts.
+ * ui.js — screen behaviour only: tabs, UI language (round button + menu), speech language, toasts.
  * No voice or billing logic here (that lives in app.js).
  *
- * Exposes window.DawaUI = { t(key, vars), showToast(text, type), setView(name), getLang(), setLang(lang) }.
+ * Exposes window.PharmiUI = { t(key, vars), showToast(text, type), setView(name), getLang(), setLang(lang), getSpeechLang() }.
  * Fires events app.js can listen to:
- *   document 'dawa:view'  { detail: { view } }   when a tab is opened
- *   document 'dawa:lang'  { detail: { lang } }   when the UI language changes
+ *   document 'pharmi:view'  { detail: { view } }   when a tab is opened
+ *   document 'pharmi:lang'  { detail: { lang } }   when the UI language changes
  */
 (function () {
   'use strict';
@@ -24,7 +24,7 @@
       savedTitle: 'Bill saved', billNo: 'Bill no.', whatsapp: 'Share on WhatsApp', newBill: 'New bill',
       typeLabel: 'Type your order', typePlaceholder: 'Or type: Dolo 650 do patta', add: 'Add',
       holdToSpeak: 'Hold to speak', listening: 'Listening…',
-      micUnsupported: 'Voice works in Chrome or Edge on localhost or https. You can type instead.',
+      micUnsupported: 'Voice works in Chrome or Edge on localhost or https. You can still type orders.',
       stockSearchLabel: 'Search medicines', stockSearch: 'Search name or salt',
       stockEmpty: 'No medicines found', stockHint: 'Type at least 2 letters to search',
       inStock: 'in stock', outOfStock: 'Out of stock', lowStock: 'Low stock',
@@ -102,7 +102,21 @@
       settingsTitle: 'Shop settings', setShopName: 'Shop name', setAddress: 'Address', setPhone: 'Phone',
       setDl: 'Drug licence no.', setGstin: 'GSTIN (15 characters)', setUpi: 'UPI ID', setDefaultGst: 'Default GST %',
       setPaper: 'Paper', saveSettings: 'Save settings', settingsSaved: 'Settings saved',
-      fieldGst: 'GST %', gstDefault: 'Shop default ({n}%)', gstNote: 'Check GST rates with your accountant.'
+      fieldGst: 'GST %', gstDefault: 'Shop default ({n}%)', gstNote: 'Check GST rates with your accountant.',
+      // UI cleanup — two steps (Bill -> Checkout), caption, language menu
+      next: 'Next →', saveBill: 'Save bill', backToBill: '‹ Bill', checkoutTitle: 'Checkout',
+      taxDetails: 'Tax details', viewInvoice: 'View invoice', removeBtn: 'Remove',
+      sastaPill: '₹ sasta', cheaperLine: '{name} — {saves} cheaper', cheaperLineUnit: '{name} — {saves}/tablet cheaper',
+      doseWarnShort: 'Same salt twice: {salt}', language: 'Language', typeToggle: 'Type instead', payBtnUdhaar: 'Udhaar',
+      speechLangLabel: 'Speech language', speechAuto: 'Automatic (follows language)',
+      shopNoteBody: 'Your shop name, address and GSTIN are printed on every bill.',
+      // Final polish
+      trySample: 'Try a sample order', loadingMeds: 'Loading medicines…',
+      serverDown: 'Server not reachable. Is Pharmi running? (docker compose up)', retry: 'Retry',
+      micBlocked: 'Microphone blocked. Click the lock icon in the address bar → Allow microphone, then reload.',
+      typeInstead: 'You can type instead', saveFailed: "Couldn't save. Try again.",
+      demoShop: 'Load demo shop details', demoShopDone: 'Demo details filled in. Check them, then Save settings.',
+      demoNote: 'Demo data'
     },
     hinglish: {
       speechLang: 'Awaaz',
@@ -114,7 +128,7 @@
       savedTitle: 'Bill save ho gaya', billNo: 'Bill no.', whatsapp: 'WhatsApp par bhejein', newBill: 'Naya bill',
       typeLabel: 'Order type karein', typePlaceholder: 'Ya type karein: Dolo 650 do patta', add: 'Jodein',
       holdToSpeak: 'Bolne ke liye dabayein', listening: 'Sun raha hoon…',
-      micUnsupported: 'Awaaz Chrome ya Edge mein localhost ya https par chalti hai. Aap type bhi kar sakte hain.',
+      micUnsupported: 'Awaaz Chrome ya Edge mein localhost ya https par chalti hai. Aap order type kar sakte hain.',
       stockSearchLabel: 'Dawai khojein', stockSearch: 'Naam ya salt khojein',
       stockEmpty: 'Koi dawai nahi mili', stockHint: 'Khojne ke liye kam se kam 2 akshar likhein',
       inStock: 'stock mein', outOfStock: 'Stock khatam', lowStock: 'Stock kam',
@@ -187,7 +201,19 @@
       settingsTitle: 'Dukaan ki settings', setShopName: 'Dukaan ka naam', setAddress: 'Pata', setPhone: 'Phone',
       setDl: 'Drug licence no.', setGstin: 'GSTIN (15 akshar)', setUpi: 'UPI ID', setDefaultGst: 'Default GST %',
       setPaper: 'Kagaz', saveSettings: 'Settings save karein', settingsSaved: 'Settings save ho gayi',
-      fieldGst: 'GST %', gstDefault: 'Dukaan ka default ({n}%)', gstNote: 'GST rate apne accountant se check karein.'
+      fieldGst: 'GST %', gstDefault: 'Dukaan ka default ({n}%)', gstNote: 'GST rate apne accountant se check karein.',
+      next: 'Aage →', saveBill: 'Bill save karein', backToBill: '‹ Bill', checkoutTitle: 'Checkout',
+      taxDetails: 'Tax details', viewInvoice: 'Invoice dekhein', removeBtn: 'Hatayein',
+      sastaPill: '₹ sasta', cheaperLine: '{name} — {saves} sasta', cheaperLineUnit: '{name} — {saves}/goli sasta',
+      doseWarnShort: 'Ek hi salt do baar: {salt}', language: 'Bhasha', typeToggle: 'Type karein', payBtnUdhaar: 'Udhaar',
+      speechLangLabel: 'Bolne ki bhasha', speechAuto: 'Automatic (bhasha ke hisaab se)',
+      shopNoteBody: 'Dukaan ka naam, pata aur GSTIN har bill par chhapte hain.',
+      trySample: 'Sample order try karein', loadingMeds: 'Dawaiyan load ho rahi hain…',
+      serverDown: 'Server se connect nahi ho pa raha. Kya Pharmi chal raha hai? (docker compose up)', retry: 'Dobara try karein',
+      micBlocked: 'Mic band hai. Address bar mein taale (lock) ke icon par click karein → Microphone Allow karein, phir page reload karein.',
+      typeInstead: 'Aap type bhi kar sakte hain', saveFailed: 'Save nahi hua. Dobara try karein.',
+      demoShop: 'Demo dukaan ki details bharein', demoShopDone: 'Demo details bhar di. Check karke Settings save karein.',
+      demoNote: 'Demo data'
     },
     hi: {
       speechLang: 'आवाज़',
@@ -199,7 +225,7 @@
       savedTitle: 'बिल सेव हो गया', billNo: 'बिल नं.', whatsapp: 'WhatsApp पर भेजें', newBill: 'नया बिल',
       typeLabel: 'ऑर्डर टाइप करें', typePlaceholder: 'या टाइप करें: Dolo 650 do patta', add: 'जोड़ें',
       holdToSpeak: 'बोलने के लिए दबाकर रखें', listening: 'सुन रहा हूँ…',
-      micUnsupported: 'आवाज़ Chrome या Edge में localhost या https पर चलती है। आप टाइप भी कर सकते हैं।',
+      micUnsupported: 'आवाज़ Chrome या Edge में localhost या https पर चलती है। आप ऑर्डर टाइप कर सकते हैं।',
       stockSearchLabel: 'दवाई खोजें', stockSearch: 'नाम या सॉल्ट खोजें',
       stockEmpty: 'कोई दवाई नहीं मिली', stockHint: 'खोजने के लिए कम से कम 2 अक्षर लिखें',
       inStock: 'स्टॉक में', outOfStock: 'स्टॉक खत्म', lowStock: 'स्टॉक कम',
@@ -272,13 +298,29 @@
       settingsTitle: 'दुकान की सेटिंग्स', setShopName: 'दुकान का नाम', setAddress: 'पता', setPhone: 'फ़ोन',
       setDl: 'ड्रग लाइसेंस नं.', setGstin: 'GSTIN (15 अक्षर)', setUpi: 'UPI ID', setDefaultGst: 'डिफ़ॉल्ट GST %',
       setPaper: 'कागज़', saveSettings: 'सेटिंग्स सेव करें', settingsSaved: 'सेटिंग्स सेव हो गईं',
-      fieldGst: 'GST %', gstDefault: 'दुकान का डिफ़ॉल्ट ({n}%)', gstNote: 'GST दरें अपने अकाउंटेंट से जाँच लें।'
+      fieldGst: 'GST %', gstDefault: 'दुकान का डिफ़ॉल्ट ({n}%)', gstNote: 'GST दरें अपने अकाउंटेंट से जाँच लें।',
+      next: 'आगे →', saveBill: 'बिल सेव करें', backToBill: '‹ बिल', checkoutTitle: 'चेकआउट',
+      taxDetails: 'टैक्स विवरण', viewInvoice: 'इनवॉइस देखें', removeBtn: 'हटाएँ',
+      sastaPill: '₹ सस्ता', cheaperLine: '{name} — {saves} सस्ता', cheaperLineUnit: '{name} — {saves}/गोली सस्ता',
+      doseWarnShort: 'एक ही सॉल्ट दो बार: {salt}', language: 'भाषा', typeToggle: 'टाइप करें', payBtnUdhaar: 'उधार',
+      speechLangLabel: 'बोलने की भाषा', speechAuto: 'अपने-आप (भाषा के अनुसार)',
+      shopNoteBody: 'दुकान का नाम, पता और GSTIN हर बिल पर छपते हैं।',
+      trySample: 'नमूना ऑर्डर आज़माएँ', loadingMeds: 'दवाइयाँ लोड हो रही हैं…',
+      serverDown: 'सर्वर से कनेक्ट नहीं हो पा रहा। क्या फार्मी चल रहा है? (docker compose up)', retry: 'फिर कोशिश करें',
+      micBlocked: 'माइक बंद है। एड्रेस बार में ताले (lock) के आइकन पर क्लिक करें → Microphone Allow करें, फिर पेज रीलोड करें।',
+      typeInstead: 'आप टाइप भी कर सकते हैं', saveFailed: 'सेव नहीं हुआ। फिर कोशिश करें।',
+      demoShop: 'डेमो दुकान की जानकारी भरें', demoShopDone: 'डेमो जानकारी भर दी। जाँचकर सेटिंग्स सेव करें।',
+      demoNote: 'डेमो डेटा'
     }
   };
 
   const LANGS = ['en', 'hinglish', 'hi'];
   const HTML_LANG = { en: 'en', hinglish: 'hi-Latn', hi: 'hi' };
   const VIEWS = ['bill', 'stock', 'today'];
+  // The round language button shows a short name; speech follows the UI language
+  // (हिंदी -> hi-IN, English and Hinglish -> en-IN) unless Settings picks one.
+  const SHORT = { en: 'EN', hinglish: 'Hi', hi: 'हि' };
+  const SPEECH = { en: 'en-IN', hinglish: 'en-IN', hi: 'hi-IN' };
 
   let lang = 'en';
   let toastTimer = null;
@@ -309,7 +351,7 @@
   function applyLang() {
     document.documentElement.lang = HTML_LANG[lang];
     document.querySelectorAll('[data-i18n]').forEach(el => {
-      // The "You said" box keeps live speech once app.js has written into it.
+      // The caption keeps live speech once app.js has written into it.
       if (el.id === 'heard' && el.dataset.filled === '1') return;
       el.textContent = t(el.dataset.i18n);
     });
@@ -322,15 +364,37 @@
     document.querySelectorAll('#lang-switch [data-lang]').forEach(btn => {
       btn.setAttribute('aria-pressed', String(btn.dataset.lang === lang));
     });
+    const langBtn = document.getElementById('lang-btn');
+    if (langBtn) langBtn.textContent = SHORT[lang];
+  }
+
+  // The speech-recognition language: the Settings override if one is picked, else from the UI language.
+  function getSpeechLang() {
+    const sel = document.getElementById('speech-lang');
+    const v = sel ? sel.value : load('pharmi_speechLang');
+    return v === 'hi-IN' || v === 'en-IN' ? v : SPEECH[lang];
+  }
+
+  // Open / close the small language menu under the round button.
+  function setLangMenu(open) {
+    const menu = document.getElementById('lang-switch');
+    const btn = document.getElementById('lang-btn');
+    if (!menu || !btn) return;
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const current = menu.querySelector('[aria-pressed="true"]') || menu.querySelector('button');
+      if (current) current.focus();
+    }
   }
 
   // Switch the UI language, remember it, and tell app.js.
   function setLang(next) {
     if (!LANGS.includes(next)) return;
     lang = next;
-    store('dawabol.lang', lang);
+    store('pharmi_lang', lang);
     applyLang();
-    document.dispatchEvent(new CustomEvent('dawa:lang', { detail: { lang } }));
+    document.dispatchEvent(new CustomEvent('pharmi:lang', { detail: { lang } }));
   }
 
   /* ---------------- Views (tabs) ---------------- */
@@ -353,7 +417,7 @@
     // The shell knows the open tab (the mic is shown on the Bill tab only).
     const shell = document.getElementById('app-shell');
     if (shell && shell.dataset) shell.dataset.view = name;
-    document.dispatchEvent(new CustomEvent('dawa:view', { detail: { view: name } }));
+    document.dispatchEvent(new CustomEvent('pharmi:view', { detail: { view: name } }));
   }
 
   /* ---------------- Toast ---------------- */
@@ -372,26 +436,59 @@
 
   /* ---------------- Start-up ---------------- */
 
+  // One-time move of settings saved under the old app name (Pharmi) to the "pharmi_" keys.
+  // An existing new key wins; the old keys are removed either way. Storage may be blocked: ignore.
+  function migrateOldKeys() {
+    try {
+      [['dawabol.lang', 'pharmi_lang'], ['dawabol.speechLang', 'pharmi_speechLang']].forEach(([oldKey, newKey]) => {
+        const value = localStorage.getItem(oldKey);
+        if (value === null) return;
+        if (localStorage.getItem(newKey) === null) localStorage.setItem(newKey, value);
+        localStorage.removeItem(oldKey);
+      });
+      localStorage.removeItem('dawabol.shopChipDismissed');   // no longer used
+      sessionStorage.removeItem('dawabol.saltNames');         // a cache; reloaded under the new key
+    } catch (e) { /* private mode etc. */ }
+  }
+
   // Wire up the buttons and apply saved settings.
   function init() {
-    const saved = load('dawabol.lang');
+    migrateOldKeys();
+    const saved = load('pharmi_lang');
     lang = LANGS.includes(saved) ? saved : 'en';
     applyLang();
 
     document.querySelectorAll('#lang-switch [data-lang]').forEach(btn => {
-      btn.addEventListener('click', () => setLang(btn.dataset.lang));
+      btn.addEventListener('click', () => {
+        setLang(btn.dataset.lang);
+        setLangMenu(false);
+        const langBtn = document.getElementById('lang-btn');
+        if (langBtn) langBtn.focus();
+      });
     });
+    const langBtn = document.getElementById('lang-btn');
+    const langMenu = document.getElementById('lang-switch');
+    if (langBtn && langMenu) {
+      langBtn.addEventListener('click', () => setLangMenu(langMenu.hidden));
+      // Close on a tap outside, or on Escape.
+      document.addEventListener('pointerdown', e => {
+        if (!langMenu.hidden && !langMenu.contains(e.target) && !langBtn.contains(e.target)) setLangMenu(false);
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !langMenu.hidden) { setLangMenu(false); langBtn.focus(); }
+      });
+    }
 
     document.querySelectorAll('.bottom-nav [data-view]').forEach(btn => {
       btn.addEventListener('click', () => setView(btn.dataset.view));
     });
 
-    // Remember the speech language too, so the mic uses the same one next time.
+    // Speech language override (Settings). Empty = follow the UI language. Kept on this device.
     const speech = document.getElementById('speech-lang');
     if (speech) {
-      const savedSpeech = load('dawabol.speechLang');
-      if (savedSpeech && [...speech.options].some(o => o.value === savedSpeech)) speech.value = savedSpeech;
-      speech.addEventListener('change', () => store('dawabol.speechLang', speech.value));
+      const savedSpeech = load('pharmi_speechLang');
+      speech.value = savedSpeech && [...speech.options].some(o => o.value === savedSpeech) ? savedSpeech : '';
+      speech.addEventListener('change', () => store('pharmi_speechLang', speech.value));
     }
 
     // Tap the toast to dismiss it.
@@ -403,7 +500,7 @@
     if (form) form.addEventListener('submit', e => e.preventDefault());
   }
 
-  window.DawaUI = { t, showToast, setView, getLang: () => lang, setLang };
+  window.PharmiUI = { t, showToast, setView, getLang: () => lang, setLang, getSpeechLang };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

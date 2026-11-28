@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Pharmi">
+  <rect width="120" height="120" rx="60" fill="#E8A33D"/>
+  <rect x="40" y="30" width="20" height="60" rx="5" fill="#FFFFFF"/>
+  <rect x="20" y="50" width="60" height="20" rx="5" fill="#FFFFFF"/>
+  <path d="M88 46a20 20 0 0 1 0 28" fill="none" stroke="#5A3A1E" stroke-width="6" stroke-linecap="round"/>
+  <path d="M98 36a34 34 0 0 1 0 48" fill="none" stroke="#5A3A1E" stroke-width="6" stroke-linecap="round"/>
+</svg>

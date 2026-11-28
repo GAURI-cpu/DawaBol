@@ -1,6 +1,6 @@
 qrcode-generator 2.0.4 (dist/qrcode.js)
 Source: https://www.npmjs.com/package/qrcode-generator  (https://github.com/kazuhikoarase/qrcode-generator)
-Vendored unchanged into DawaBol so no script is loaded from the internet at runtime.
+Vendored unchanged into Pharmi so no script is loaded from the internet at runtime.
 
 The MIT License (MIT)
 

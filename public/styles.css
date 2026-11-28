@@ -1,17 +1,19 @@
-/* DawaBol styles — mobile first, one-handed use, large touch targets. */
+/* Pharmi styles — mobile first, one-handed use, large touch targets.
+   Layout rule: show only what the chemist needs now. Bill step (lines + total + Next), then Checkout.
+   Spacing uses one scale: 8 / 12 / 16 / 24 px (4 px only between two lines of text). */
 
 /* "Honey chai" palette. Every colour in this file comes from these variables. */
 :root {
   --bg:            #FFF8EC;   /* page background, warm cream */
   --surface:       #FFFFFF;   /* cards: bill card, stock rows */
-  --surface-warm:  #FCE9C6;   /* "You said" box, questions area, selected states */
+  --surface-warm:  #FCE9C6;   /* caption bubble, questions area, selected states */
   --border:        #F0DDB8;
   --ink:           #3A2A14;   /* main text */
   --ink-soft:      #6B5233;   /* secondary text, labels */
-  --primary:       #5A3A1E;   /* chai brown: Confirm bill, active tab, active language, header title */
+  --primary:       #5A3A1E;   /* chai brown: Next / Save bill, active tab, header title */
   --primary-dark:  #4A2F17;   /* hover on primary buttons */
   --on-primary:    #FFE7B8;   /* text/icons on chai brown */
-  --accent:        #E8A33D;   /* honey gold: mic button, highlights, focus ring */
+  --accent:        #E8A33D;   /* honey gold: mic button, "₹ sasta" pill, focus ring */
   --on-accent:     #3A2A14;   /* icon/text on honey gold */
   --accent-soft:   #FFF1D6;   /* hover backgrounds */
   --warn-bg:       #FBE0D6;   --warn-ink:   #8E2E12;   /* double-dose / safety warnings */
@@ -42,13 +44,15 @@
   --print-line:    #999999;
   --print-rule:    #DDDDDD;
 
-  --radius: 14px;
-  --nav-h: 64px;
-  --max: 560px;
+  /* Spacing scale */
+  --s1: 8px; --s2: 12px; --s3: 16px; --s4: 24px;
+  --radius: 12px;
+  --tap: 44px;               /* smallest button height */
+  /* Text sizes: body 16, small 13; inside a list row only these two are used. */
+  --fs: 16px; --fs-sm: 13px;
   /* Heights of the shell parts. app.js measures the real values and updates these. */
-  --topbar-h: 51px;    /* top bar */
-  --heard-h: 56px;     /* pinned "You said" card */
-  --dock-h: 128px;     /* bottom dock: mic + tabs */
+  --topbar-h: 61px;
+  --dock-h: 150px;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -67,11 +71,11 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family: "Mukta", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
-  font-size: 17px;
+  font-size: var(--fs);
   line-height: 1.5;
 }
 
-h1, h2, p { margin: 0; }
+h1, h2, h3, p { margin: 0; }
 button, input, select { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
@@ -82,13 +86,24 @@ button, input, select { font: inherit; color: inherit; }
 
 /* Visible focus everywhere (keyboard users): honey ring. */
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible {
-  outline: 3px solid var(--accent); outline-offset: 2px;
-}
 
 .icon {
   width: 22px; height: 22px; flex: none;
   fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* Thin scrollbars without arrow buttons; hidden on touch screens. */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-input); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+}
+@media (pointer: coarse) {
+  ::-webkit-scrollbar { display: none; }
+  @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: none; } }
 }
 
 /* Three fixed parts in a column: top bar, main area (flex: 1, scrolls), bottom dock. */
@@ -103,202 +118,407 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 }
 .shell-caption { display: none; }
 
-/* ---------------- Top bar: one compact row ---------------- */
+/* ---------------- Top bar: logo left, one round language button right ---------------- */
 .topbar {
+  position: relative; z-index: 20;
   flex: none;
-  display: flex; align-items: center; gap: 8px;
-  padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s1);
+  padding: calc(env(safe-area-inset-top, 0px) + var(--s1)) var(--s3) var(--s1);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-
 .brand {
-  flex: none; display: flex; align-items: center; gap: 6px;
-  font-size: 19px; font-weight: 700; line-height: 1; color: var(--primary); letter-spacing: -0.01em;
+  display: flex; align-items: center; gap: var(--s1);
+  font-size: 20px; font-weight: 700; line-height: 1; color: var(--primary); letter-spacing: -0.01em;
 }
-.brand-mark { width: 24px; height: 24px; color: var(--primary); }
-.brand-mark path { stroke: var(--on-primary); }   /* the cross inside the logo square */
+.brand-mark { width: 28px; height: 28px; flex: none; }   /* public/icon.svg */
 
-/* Language: a small segmented control on the right */
-.lang-switch {
-  margin-left: auto;
-  display: flex; padding: 3px; gap: 2px;
-  background: var(--surface-warm); border: 1px solid var(--border); border-radius: 10px;
+.lang-wrap { position: relative; }
+.lang-btn {
+  width: var(--tap); height: var(--tap); border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface-warm); color: var(--primary);
+  font-size: 15px; font-weight: 700; line-height: 1; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-.lang-switch button {
-  min-height: 34px; padding: 0 7px; border: 0; border-radius: 7px; background: transparent;
-  font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; color: var(--ink-soft); cursor: pointer;
+.lang-btn:hover, .lang-btn[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); }
+/* The tiny menu: English / Hinglish / हिंदी */
+.lang-menu {
+  position: absolute; right: 0; top: calc(100% + var(--s1));
+  display: flex; flex-direction: column; min-width: 152px; padding: var(--s1) 0;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 8px 24px var(--shadow-strong);
 }
-.lang-switch button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
-
-/* Speech language: a small pill */
-.speech-lang { flex: none; display: flex; align-items: center; }
-.speech-lang select {
-  min-height: 34px; padding: 0 22px 0 10px;
-  border: 1px solid var(--border-input); border-radius: 999px; background: var(--surface);
-  color: var(--ink); font-size: 13px; font-weight: 600;
-  appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, var(--ink-soft) 50%), linear-gradient(135deg, var(--ink-soft) 50%, transparent 50%);
-  background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%;
-  background-size: 4px 4px; background-repeat: no-repeat;
+.lang-menu button {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s1);
+  min-height: var(--tap); padding: 0 var(--s3); border: 0; background: transparent;
+  font-size: var(--fs); font-weight: 600; text-align: left; color: var(--ink); cursor: pointer;
 }
-
-/* Very narrow phones: logo only, so the row still fits */
-@media (max-width: 379px) {
-  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-}
+.lang-menu button:hover { background: var(--accent-soft); }
+.lang-menu button[aria-pressed="true"] { color: var(--primary); }
+.lang-menu button[aria-pressed="true"]::after { content: "✓"; font-weight: 700; }
 
 /* ---------------- Main area: the only scrolling region ---------------- */
 .content {
   flex: 1 1 auto; min-height: 0;
   overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-  padding: 0 12px 16px;
+  padding: 0 var(--s2) var(--s3);
 }
-.view { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
-.view-title { font-size: 19px; font-weight: 700; }
+.view { display: flex; flex-direction: column; gap: var(--s2); padding-top: var(--s2); }
+.view-title { font-size: 20px; font-weight: 700; }
 
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px 14px;
+  padding: var(--s2) var(--s3);
 }
+.card-title { font-size: 18px; font-weight: 700; margin-bottom: var(--s1); }
 
-.eyebrow { font-size: 12px; font-weight: 600; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.04em; }
-
-/* "You said": small, at most 2 lines (ellipsis), pinned at the top of the main area */
-.heard-card {
-  position: sticky; top: 0; z-index: 5;
-  padding: 6px 12px 8px;
-  background: var(--surface-warm);
-  box-shadow: 0 4px 12px var(--shadow);
-}
-.heard, .reply {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
-  overflow: hidden; overflow-wrap: anywhere;
-}
-.heard { font-size: 16px; font-weight: 600; line-height: 1.3; }
-.reply { margin-top: 2px; font-size: 14px; line-height: 1.3; color: var(--primary); font-weight: 500; }
-.reply:empty { display: none; }
-/* Scrolling to a question keeps it below the pinned "You said" card. */
-#questions, .bill-card { scroll-margin-top: calc(var(--heard-h) + 8px); }
-
-/* Choice questions ("Azithral 250 or 500?"): a card at the top of the bill */
-.questions { display: flex; flex-direction: column; gap: 8px; }
+/* Choice questions ("Azithral 250 or 500?"): a card at the top, on either step */
+.questions { display: flex; flex-direction: column; gap: var(--s1); scroll-margin-top: var(--s1); }
 .questions:empty { display: none; }
 .question {
-  border: 1px solid var(--border); background: var(--surface-warm); color: var(--ink);
-  border-radius: var(--radius); padding: 10px 12px;
+  border: 1px solid var(--accent); background: var(--surface-warm); color: var(--ink);
+  border-radius: var(--radius); padding: var(--s2);
 }
-.question-text { font-weight: 600; margin-bottom: 6px; }
-.question-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.question-text { font-weight: 700; margin-bottom: var(--s1); }
+.question-options { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .choice {
-  min-height: 44px; padding: 6px 12px;
-  border: 1px solid var(--border); border-radius: 10px;
+  min-height: var(--tap); padding: var(--s1) var(--s2);
+  border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--surface); color: var(--ink); font-weight: 600; cursor: pointer; text-align: left;
 }
-/* Hover / selected: warm fill and a 2px honey edge (the extra 1px is a shadow, so nothing moves) */
 .choice:hover, .choice[aria-pressed="true"] {
-  background: var(--surface-warm); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
+}
+.choice-item { display: flex; flex-direction: column; align-items: flex-start; flex: 1 1 100%; }
+.choice-name { font-weight: 700; }
+.choice-meta { font-size: var(--fs-sm); font-weight: 500; color: var(--ink-soft); }
+.q-quick { min-width: 56px; text-align: center; }
+.choice-skip { color: var(--ink-soft); }
+
+/* Answer panel for "kya khatam ho raha hai" / "kya expire ho raha hai" */
+.info-card { border: 1px solid var(--border); background: var(--surface-warm); border-radius: var(--radius); padding: var(--s1) var(--s1) var(--s2) var(--s3); }
+.info-head { display: flex; align-items: center; justify-content: space-between; }
+.info-title { font-weight: 700; }
+.info-close { width: var(--tap); height: var(--tap); border: 0; border-radius: var(--radius); background: transparent; font-size: 24px; color: var(--ink-soft); cursor: pointer; }
+.info-close:hover { background: var(--accent-soft); }
+.info-list { list-style: none; margin: 0; padding: 0 var(--s1) 0 0; columns: 2 220px; column-gap: var(--s3); }
+.info-list li { padding: 4px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; break-inside: avoid; }
+
+/* ---------------- Step 1: Bill ---------------- */
+.bill-card { padding-bottom: 0; }
+.bill-head { display: flex; flex-direction: column; gap: 0; margin-bottom: var(--s1); }
+.bill-head h2 { font-size: 18px; font-weight: 700; line-height: 1.3; }
+.bill-people {
+  font-size: var(--fs-sm); color: var(--ink-soft); line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* ---------------- Bill card ---------------- */
-.bill-card { padding-top: 10px; padding-bottom: 0; }
-.bill-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
-.bill-head h2 { font-size: 17px; font-weight: 700; }
-/* Bill card heading row: "Bill  [+ Customer] [+ Doctor]"; the shop-details chip wraps below it */
-#bill-head { flex-wrap: wrap; justify-content: flex-start; gap: 6px 10px; }
-#bill-head .person-row { flex: 1 1 auto; justify-content: flex-end; margin: 0; }
-#bill-head .shop-chip { order: 3; }
-
-/* Empty bill: a centred friendly message and one example */
+/* Empty bill: a centred friendly message (the only dashed border in the app) */
 .empty-state {
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 22px 8px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  margin-bottom: var(--s3); padding: var(--s4) var(--s3); text-align: center;
+  border: 1.5px dashed var(--border); border-radius: var(--radius);
 }
 .empty-title { font-size: 17px; font-weight: 600; color: var(--ink); }
 .empty-example { font-size: 14px; color: var(--ink-soft); }
 
-.bill-lines { list-style: none; margin: 0; padding: 0; }
+.bill-lines { list-style: none; margin: 0 calc(-1 * var(--s3)); padding: 0; }
 .bill-lines:empty { display: none; }
-.bill-lines li {
-  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center;
-  padding: 8px 0; border-bottom: 1px solid var(--border);
-}
-.bill-lines .line-name { font-weight: 600; }
-.bill-lines .line-meta { grid-column: 1; font-size: 15px; color: var(--ink-soft); }
-.bill-lines .line-amount { grid-row: 1 / span 2; grid-column: 2; font-weight: 700; font-variant-numeric: tabular-nums; }
-.bill-lines li.warn .line-meta { color: var(--low-ink); }
 
-/* Total + Confirm / Cancel: sticky at the bottom of the main area, always above the mic */
+/* One bill row:   name (1 line …)          ×2   ₹68.54
+                   2 strips · ₹34.27/strip       [₹ sasta]          */
+.bill-row { position: relative; border-top: 1px solid var(--border); }
+.bill-row:first-child { border-top: 0; }
+.line-main {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: var(--s2); row-gap: 0;
+  align-items: baseline;
+  width: 100%; min-height: 56px; padding: var(--s1) var(--s3);
+  border: 0; background: transparent; text-align: left; cursor: pointer;
+  font-size: var(--fs); line-height: 1.4;
+  -webkit-tap-highlight-color: transparent;
+}
+.line-main:hover { background: var(--accent-soft); }
+.bill-row.expanded { background: var(--accent-soft); }
+.line-top { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: var(--s1); min-width: 0; }
+.line-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.line-qty { grid-column: 2; grid-row: 1; color: var(--ink-soft); font-weight: 600; font-variant-numeric: tabular-nums; }
+.line-amount { grid-column: 3; grid-row: 1; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.line-meta {
+  grid-column: 1 / -1; grid-row: 2;
+  font-size: var(--fs-sm); line-height: 1.4; color: var(--ink-soft);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.has-pill .line-meta { padding-right: 88px; }      /* room for the "₹ sasta" pill */
+
+/* Rx tag: red outline only (inset shadow, so the tag keeps its size) */
+.rx-tag {
+  flex: none; display: inline-block; padding: 0 6px; border-radius: 6px;
+  color: var(--danger-ink); box-shadow: inset 0 0 0 1px var(--danger-ink);
+  font-size: var(--fs-sm); font-weight: 700; line-height: 18px;
+}
+
+/* "₹ sasta": a small honey pill on the second line of the row (its tap area is 44 px tall) */
+.sasta-pill {
+  position: absolute; right: var(--s3); top: 31px;
+  height: 22px; padding: 0 var(--s1);
+  border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font-size: var(--fs-sm); font-weight: 700; line-height: 22px; white-space: nowrap; cursor: pointer;
+}
+.sasta-pill::before { content: ""; position: absolute; inset: -11px -6px; }   /* bigger tap area */
+.sasta-pill[aria-expanded="true"] { background: var(--primary); color: var(--on-primary); }
+
+/* The one-line "cheaper" card under a row: "Alice 650mg Tablet — ₹1.95/tablet cheaper  [Switch]" */
+.cheaper-chip {
+  display: flex; align-items: center; gap: var(--s2);
+  margin: 0 var(--s3) var(--s1); padding: 0 0 0 var(--s2);
+  background: var(--ok-bg); border: 1px solid var(--ok-line); border-radius: var(--radius);
+  font-size: var(--fs-sm); color: var(--ok-ink); font-weight: 600;
+}
+.cheaper-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-btn {
+  flex: none; min-height: var(--tap); padding: 0 var(--s3);
+  border: 0; border-left: 1px solid var(--ok-line); border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--surface); color: var(--ok-ink); font-weight: 700; cursor: pointer;
+}
+.chip-btn:hover { background: var(--accent-soft); }
+
+/* A line that needs more than is in stock */
+.line-out .line-name, .line-out .line-amount { color: var(--danger-ink); }
+.line-stock-note { padding: 0 var(--s3) var(--s1); font-size: var(--fs-sm); font-weight: 700; color: var(--danger-ink); }
+
+/* Opened row: [− 2 +]  [+ Dose]  ……  [Remove], then the dose summary / editor */
+.line-more { display: flex; flex-direction: column; gap: var(--s1); padding: 0 var(--s3) var(--s2); }
+.line-actions { display: flex; align-items: center; gap: var(--s1); }
+.stepper {
+  display: inline-flex; align-items: center;
+  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface);
+}
+.step-btn {
+  width: var(--tap); height: var(--tap); border: 0; background: var(--surface);
+  font-size: 22px; font-weight: 700; color: var(--primary); cursor: pointer;
+}
+.step-btn:hover, .step-btn:active { background: var(--accent-soft); }
+.qty-val { min-width: 36px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dose-edit, .line-remove {
+  min-height: var(--tap); padding: 0 var(--s2);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+  font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.dose-edit { color: var(--primary); }
+.dose-edit:hover { background: var(--accent-soft); }
+.line-remove { margin-left: auto; color: var(--danger-ink); border-color: var(--danger-line); }
+.line-remove:hover { background: var(--danger-bg); }
+
+/* Dosage summary in an opened row */
+.dose-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); font-size: var(--fs-sm); }
+.dose-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 var(--s1); border-radius: 999px;
+  background: var(--surface-warm); color: var(--primary); font-weight: 700; line-height: 24px; }
+.dose-icon { flex: none; }
+.dose-text { color: var(--ink); }
+
+/* Edit forms (dose editor, stock edit) */
+.edit-form { padding: var(--s2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+
+/* Sticky footer of the main area: (double-dose line) · Total ₹69 · Cancel · [Next →] */
 .bill-foot {
-  position: sticky; bottom: -16px; z-index: 4;      /* -16px: sits on the main area's bottom padding */
-  margin: 8px -14px 0; padding: 8px 14px 12px;
+  position: sticky; bottom: calc(-1 * var(--s3)); z-index: 4;   /* sits on the main area's bottom padding */
+  margin: 0 calc(-1 * var(--s3)); padding: var(--s2) var(--s3);
   background: var(--surface);
   border-top: 1px solid var(--border);
   border-radius: 0 0 var(--radius) var(--radius);
   box-shadow: 0 -6px 12px var(--shadow);
 }
-.total-row {
-  display: flex; justify-content: space-between; align-items: baseline;
-  font-size: 16px; font-weight: 600;
+.foot-row { display: flex; align-items: center; gap: var(--s1); }
+.total-block { display: flex; flex-direction: column; margin-right: auto; min-width: 0; line-height: 1.2; }
+.total-label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-soft); }
+.total-value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.link-btn {
+  min-height: var(--tap); padding: 0 var(--s1);
+  border: 0; background: transparent; color: var(--ink-soft);
+  font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
 }
-.total-row strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.link-btn:hover { color: var(--danger-ink); }
+.btn-next { min-height: 52px; min-width: 132px; padding: 0 var(--s4); font-size: 18px; white-space: nowrap; }
 
-.bill-actions, .saved-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; margin-top: 8px; }
-/* In the sticky footer: Cancel takes its own width, Confirm the rest; one line each */
-.bill-foot .bill-actions { grid-template-columns: auto 1fr; }
-.bill-foot .btn { padding: 0 14px; white-space: nowrap; }
-@media (max-width: 379px) { .bill-foot #btn-cancel .icon { display: none; } }
+/* Double-dose warning: one compact line above the total; tap for details */
+.dose-warning { margin-bottom: var(--s1); border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-ink); }
+.warn-line {
+  display: flex; align-items: center; gap: var(--s1); width: 100%;
+  min-height: var(--tap); padding: 0 var(--s2);
+  border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer;
+  font-size: var(--fs-sm); font-weight: 700;
+}
+.warn-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.warn-icon { width: 18px; height: 18px; }
+.warn-chev { width: 18px; height: 18px; transition: transform 0.15s; }
+.dose-warning.open .warn-chev { transform: rotate(180deg); }
+.warn-details { padding: 0 var(--s2) var(--s2); font-size: var(--fs-sm); }
+.warn-details p + p { margin-top: 4px; }
 
-/* Saved card */
-.saved-card { border-color: var(--ok-line); background: var(--ok-bg); }
-.saved-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 700; color: var(--ok-ink); }
-.saved-no { margin-left: auto; color: var(--ink); font-weight: 500; }
-.saved-actions { grid-template-columns: 1fr 1fr; }
+/* ---------------- Step 2: Checkout ---------------- */
+.checkout-card { display: flex; flex-direction: column; gap: var(--s2); animation: slide-in 0.18s ease-out; }
+@keyframes slide-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.co-head { display: flex; align-items: center; gap: var(--s1); margin: calc(-1 * var(--s1)) 0 0 calc(-1 * var(--s1)); }
+.co-head h2 { font-size: 18px; font-weight: 700; }
+.back-btn {
+  min-height: var(--tap); padding: 0 var(--s1);
+  border: 0; border-radius: var(--radius); background: transparent; color: var(--primary);
+  font-size: var(--fs); font-weight: 700; cursor: pointer;
+}
+.back-btn:hover { background: var(--accent-soft); }
+.bill-money { display: flex; flex-direction: column; }
+
+/* Payment mode: 4 large segmented buttons */
+.payment-row {
+  display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: var(--s1);
+  border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface);
+}
+.pay-btn {
+  min-height: 52px; padding: 0 4px; border: 0; border-left: 1px solid var(--border); background: var(--surface);
+  color: var(--ink); font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.pay-btn:first-child { border-left: 0; }
+.pay-btn:hover { background: var(--accent-soft); }
+.pay-btn[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+.pay-btn[data-mode="udhaar"][aria-pressed="true"] { background: var(--low-ink); }
+
+/* Rows that open inline: Customer / Doctor / Discount */
+.co-row { border-bottom: 1px solid var(--border); }
+.co-row-btn {
+  display: flex; align-items: center; gap: var(--s1); width: 100%;
+  min-height: 52px; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left;
+}
+.co-label { font-weight: 600; color: var(--ink); }
+.co-value { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--ink); }
+.co-value.empty { font-weight: 600; color: var(--primary); }
+.co-chev { width: 18px; height: 18px; color: var(--ink-soft); transition: transform 0.15s; }
+.co-row.open .co-chev { transform: rotate(90deg); }
+.co-row-btn:hover .co-label { color: var(--primary); }
+.co-editor { display: flex; align-items: center; gap: var(--s1); padding-bottom: var(--s2); }
+.co-input, .discount-type, .discount-value {
+  min-height: var(--tap); padding: 0 var(--s2);
+  border: 1px solid var(--border-input); border-radius: var(--radius); background: var(--surface);
+}
+.co-input { flex: 1; min-width: 0; }
+.discount-value { flex: 1; min-width: 0; }
+.co-clear {
+  flex: none; width: var(--tap); height: var(--tap); border: 0; border-radius: var(--radius); background: transparent;
+  color: var(--ink-soft); font-size: 22px; line-height: 1; cursor: pointer;
+}
+.co-clear:hover { background: var(--danger-bg); color: var(--danger-ink); }
+.co-row.filled#discount-chip .co-value { color: var(--ok-ink); }
+
+/* "Tax details ▾" (folded by default) */
+.tax-toggle {
+  display: flex; align-items: center; gap: var(--s1); align-self: flex-start;
+  min-height: var(--tap); padding: 0; border: 0; background: transparent;
+  color: var(--ink-soft); font-weight: 600; cursor: pointer;
+}
+.tax-toggle:hover { color: var(--primary); }
+.tax-chev { width: 18px; height: 18px; transition: transform 0.15s; }
+.tax-toggle.open .tax-chev { transform: rotate(180deg); }
+.breakdown {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px var(--s2); margin: 0 0 var(--s1);
+  padding: var(--s2); border-radius: var(--radius); background: var(--bg);
+  font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--ink-soft);
+}
+.breakdown dt, .breakdown dd { margin: 0; }
+.breakdown dd { text-align: right; color: var(--ink); }
+.breakdown .disc { color: var(--ok-ink); }
+
+.co-total { display: flex; align-items: baseline; justify-content: space-between; border-top: 1px solid var(--border); padding-top: var(--s2); }
+.co-total span { font-weight: 600; color: var(--ink-soft); }
+.co-total strong { font-size: 28px; font-variant-numeric: tabular-nums; }
+.btn-block { width: 100%; min-height: 52px; font-size: 18px; }
+
+/* ---------------- After saving: clean, centred ---------------- */
+.saved-card {
+  display: flex; flex-direction: column; align-items: center; gap: var(--s1);
+  padding: var(--s4) var(--s3); text-align: center;
+  border-color: var(--ok-line);
+}
+.saved-icon { width: 56px; height: 56px; fill: none; stroke: var(--ok-ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.saved-title { font-size: 20px; font-weight: 700; color: var(--ok-ink); }
+.saved-no { color: var(--ink-soft); }
+.saved-no strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.saved-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1); width: 100%; margin-top: var(--s2); }
+.saved-actions #btn-new { grid-column: 1 / -1; min-height: 52px; }
+.saved-actions .btn { min-width: 0; text-align: center; }
+.saved-more { width: 100%; margin-top: var(--s1); text-align: left; }
+.saved-more summary {
+  display: flex; align-items: center; justify-content: center; min-height: var(--tap);
+  color: var(--ink-soft); font-weight: 600; cursor: pointer; list-style: none;
+}
+.saved-more summary::-webkit-details-marker { display: none; }
+.saved-more summary::after { content: "▾"; margin-left: var(--s1); }
+.saved-more[open] summary::after { content: "▴"; }
+.saved-invoice { display: flex; flex-direction: column; gap: var(--s2); }
+.upi-box { display: flex; flex-direction: column; align-items: center; gap: var(--s1); }
+.upi-qr { width: 200px; height: auto; image-rendering: pixelated; border: 1px solid var(--border); border-radius: var(--s1); }
+.upi-id { font-weight: 700; }
 
 /* ---------------- Buttons ---------------- */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 46px; padding: 0 16px;
-  border-radius: 12px; border: 1px solid transparent;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s1);
+  min-height: var(--tap); padding: 0 var(--s3);
+  border-radius: var(--radius); border: 1px solid transparent;
   font-weight: 600; text-decoration: none; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-/* Primary: Confirm bill, Confirm stock, Add */
 .btn-primary { background: var(--primary); color: var(--on-primary); }
 .btn-primary:hover:not(:disabled) { background: var(--primary-dark); }
-/* Secondary: Cancel, Skip, Edit (ghost) and Print / WhatsApp / Add item (outline, brown text) */
 .btn-ghost, .btn-outline { background: var(--surface); color: var(--ink); border: 1.5px solid var(--border); }
 .btn-outline { color: var(--primary); }
 .btn-ghost:hover:not(:disabled), .btn-outline:hover:not(:disabled) { background: var(--accent-soft); }
 .btn-danger-outline { background: var(--surface); color: var(--danger-ink); border-color: var(--danger-ink); align-self: flex-start; }
+.btn-danger-outline.armed { background: var(--danger-ink); color: var(--surface); }
+.bill-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: var(--s1); margin-top: var(--s2); }
+.form-actions { display: flex; justify-content: flex-end; gap: var(--s1); margin-top: var(--s2); }
 
-/* Typing fallback */
-.type-row { display: flex; gap: 8px; }
+/* ---------------- Bottom dock: typing line, caption, mic, tabs ---------------- */
+.app-dock { flex: none; position: relative; z-index: 6; background: var(--bg); }
+
+/* Typing fallback: one line with Add, right above the mic */
+.type-row { display: flex; gap: var(--s1); padding: var(--s1) var(--s2) 0; }
 .type-row input, .search-row input {
-  flex: 1; min-width: 0; min-height: 46px; padding: 0 14px;
-  border: 1px solid var(--border-input); border-radius: 12px; background: var(--surface);
+  flex: 1; min-width: 0; min-height: var(--tap); padding: 0 var(--s3);
+  border: 1px solid var(--border-input); border-radius: var(--radius); background: var(--surface);
 }
 .type-row input::placeholder, .search-row input::placeholder { color: var(--ink-soft); }
+.app-shell:not([data-view="bill"]) .type-row { display: none; }
 
-/* ---------------- Bottom dock: floating mic + tab bar ---------------- */
-.app-dock { flex: none; position: relative; z-index: 6; }
-
-/* The mic sits centred just above the tabs and overlaps them a little, like a floating action button.
-   It is a normal row of the shell (not an overlay), so the main area always ends above it. */
 .mic-dock {
-  position: relative; z-index: 2;
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  padding: 4px 12px 0;
-  margin-bottom: -8px;                      /* overlap the top of the tab bar */
-  pointer-events: none;                     /* only the mic itself takes taps */
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: var(--s1) var(--s2) var(--s1);
 }
-.mic-dock > * { pointer-events: auto; }
 .app-shell:not([data-view="bill"]) .mic-dock { display: none; }   /* mic on the Bill tab only */
+
+/* Caption bubble: what was heard (ink) + the app's reply (smaller, --ink-soft); max 2 lines; fades */
+.caption {
+  max-width: min(100%, 340px); padding: 4px var(--s2);
+  border-radius: var(--radius); background: var(--surface-warm); box-shadow: 0 2px 8px var(--shadow);
+  text-align: center; line-height: 1.3;
+  opacity: 0; transform: translateY(4px); transition: opacity 0.3s, transform 0.3s;
+}
+.caption.show { opacity: 1; transform: none; }
+.heard, .reply { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heard { font-size: 15px; font-weight: 600; color: var(--ink); }
+.heard:not([data-filled="1"]) { display: none; }
+.reply { font-size: var(--fs-sm); color: var(--ink-soft); }
+.reply:empty { display: none; }
+/* Only one of them: allow two lines */
+.heard:not([data-filled="1"]) + .reply, .caption .heard:only-child {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+
+/* Mic centred, keyboard button to its right */
+.mic-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; width: 100%; }
 .mic {
-  grid-column: 2; grid-row: 1;
+  grid-column: 2;
   position: relative;
   width: 60px; height: 60px; border-radius: 50%;
   border: 0; background: var(--accent); color: var(--on-accent);
@@ -308,8 +528,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   -webkit-tap-highlight-color: transparent;
 }
 .mic svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.mic:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.mic.listening { background: var(--accent); transform: scale(1.06); }
+.mic.listening { transform: scale(1.06); }
 /* Listening: a soft honey ring (35% inside, 15% outside) that pulses outwards */
 .mic.listening::after {
   content: ""; position: absolute; inset: 0; border-radius: 50%;
@@ -321,24 +540,90 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   from { transform: scale(1); opacity: 1; }
   to   { transform: scale(1.3); opacity: 0; }
 }
-/* "Hold to speak" sits to the left of the mic */
-.mic-label {
-  grid-column: 1; grid-row: 1; justify-self: end; align-self: center;
-  margin: 0 12px 8px 0; max-width: 130px; text-align: right;
-  font-weight: 600; color: var(--ink-soft); font-size: 13px; line-height: 1.2;
+.kbd-btn {
+  grid-column: 3; justify-self: start; margin-left: var(--s4);
+  width: var(--tap); height: var(--tap); border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface); color: var(--ink-soft); cursor: pointer;
+  display: grid; place-items: center;
 }
-.mic.listening + .mic-label { color: var(--primary); }
+.kbd-btn:hover, .kbd-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--primary); border-color: var(--accent); }
+.mic[hidden] + .kbd-btn { grid-column: 2; margin-left: 0; }
+/* "Hold to speak" under the mic */
+.mic-label { font-size: var(--fs-sm); font-weight: 600; line-height: 1.2; color: var(--ink-soft); text-align: center; }
+.mic.listening ~ .mic-label, .mic-row:has(.mic.listening) + .mic-label { color: var(--primary); }
 
 /* Notices */
-.notice { border-radius: 12px; padding: 10px 14px; font-size: 15px; }
+.notice { border-radius: var(--radius); padding: var(--s2) var(--s3); font-size: 15px; }
 .notice-warn { background: var(--warn-bg); color: var(--warn-ink); }
 .notice-error { background: var(--danger-bg); color: var(--danger-ink); }
+
+/* ---------------- Bottom navigation ---------------- */
+.bottom-nav {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  height: calc(56px + env(safe-area-inset-bottom, 0px));
+  padding: 0 var(--s1) env(safe-area-inset-bottom, 0px);
+  background: var(--surface); border-top: 1px solid var(--border);
+}
+.bottom-nav button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  min-height: var(--tap); padding: 0; border: 0; background: transparent; cursor: pointer;
+  color: var(--ink-soft); font-size: var(--fs-sm); font-weight: 600; line-height: 1.4;
+  -webkit-tap-highlight-color: transparent;
+}
+.bottom-nav button[aria-current="page"] { color: var(--primary); }
+.bottom-nav button[aria-current="page"] .icon { stroke-width: 2.4; }
+.bottom-nav button:focus-visible { outline-offset: -4px; }
+.tab-icon { position: relative; display: inline-flex; }
+.tab-dot {
+  position: absolute; top: -2px; right: -4px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--surface);
+}
+
+/* ---------------- Toast (inside the shell, just under the top bar) ---------------- */
+.toast {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  top: calc(var(--topbar-h) + var(--s1));
+  z-index: 30; width: calc(100% - var(--s4));
+  padding: var(--s2) var(--s3); border-radius: var(--radius);
+  background: var(--ink); color: var(--bg); font-weight: 500;
+  box-shadow: 0 8px 24px var(--shadow-strong);
+}
+.toast.toast-ok { background: var(--ok-bg); color: var(--ok-ink); }
+.toast.toast-warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); }
+.toast.toast-error { background: var(--danger-bg); color: var(--danger-ink); border: 1px solid var(--danger-line); }
+
+/* ---------------- Stock-in and new-medicine cards (Bill tab) ---------------- */
+.stockin-card { border-color: var(--ok-line); background: var(--ok-bg); }
+.stockin-card .bill-head { flex-direction: row; }
+.stockin-card .bill-head h2 { display: flex; align-items: center; gap: var(--s1); color: var(--ok-ink); }
+.stockin-card .bill-lines { margin: 0; }
+.stockin-line {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 var(--s1); align-items: center;
+  padding: var(--s1) 0; border-top: 1px solid var(--ok-line);
+}
+.stockin-line .line-top { grid-column: 1; grid-row: 1; }
+.stockin-line .line-amount { grid-column: 2; grid-row: 1; }
+.stockin-line .line-remove { grid-column: 3; grid-row: 1 / span 2; margin: 0; padding: 0; width: var(--tap); font-size: 22px; }
+.stockin-line .line-meta { grid-column: 1 / span 2; grid-row: 2; padding: 0; }
+.stockin-line .unit-price { font-size: var(--fs-sm); }
+.stockin-qty { color: var(--ok-ink); }
+.newitem-card { border-color: var(--accent); }
+.newitem-card .notice { margin-top: var(--s2); }
+
+/* Forms: two columns on wider screens, one on narrow phones */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s2); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field-label { font-size: 14px; font-weight: 600; color: var(--ink-soft); }
+.field input, .field select, .csv-select {
+  min-height: var(--tap); padding: 0 var(--s2); border: 1px solid var(--border-input); border-radius: var(--radius); background: var(--surface);
+}
+.field-wide { grid-column: 1 / -1; }
 
 /* ---------------- Stock & Today lists ---------------- */
 /* Stock: the search box stays at the top of the main area while the list scrolls under it */
 .search-row {
   position: sticky; top: 0; z-index: 3;
-  display: flex; margin-top: -6px; padding: 6px 0;
+  display: flex; margin-top: calc(-1 * var(--s1)); padding: var(--s1) 0;
   background: var(--bg);
 }
 .search-row input { padding-left: 44px; }
@@ -347,59 +632,82 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
 .list:empty { border-top: 0; }
 .list li {
-  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px;
-  padding: 10px 2px; border-bottom: 1px solid var(--border);
+  display: grid; grid-template-columns: 1fr auto; gap: 4px var(--s2);
+  padding: var(--s2) 4px; border-bottom: 1px solid var(--border);
 }
 .list .item-name { font-weight: 600; }
-.list .item-meta { font-size: 15px; color: var(--ink-soft); }
-.list .item-side { grid-row: 1 / span 2; grid-column: 2; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.list .item-name .rx-tag { vertical-align: middle; margin-left: var(--s1); }
+.list .item-meta { font-size: var(--fs-sm); color: var(--ink-soft); }
+.list .item-side { grid-row: 1 / span 3; grid-column: 2; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .list .low { color: var(--low-ink); }
 .list .out { color: var(--danger-ink); }
 .list .list-empty { display: block; color: var(--ink-soft); border-bottom: 0; }
+.item-stock { font-size: var(--fs-sm); font-weight: 600; }
+.list .btn-edit {
+  grid-column: 1 / -1; justify-self: start; min-height: var(--tap); padding: 0 var(--s3);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-weight: 600; cursor: pointer;
+}
+.list .btn-edit:hover { background: var(--accent-soft); }
+.list .edit-form { grid-column: 1 / -1; background: var(--surface-warm); border: 0; }
+
+/* Stock tab tools */
+.stock-tools { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.stock-tools .btn { flex: 1 1 200px; }
+.file-btn { position: relative; }
+.file-btn:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* CSV preview: unsure rows stand out */
+.csv-row { grid-template-columns: 1fr !important; }
+.csv-row .csv-select { width: 100%; margin-top: var(--s1); }
+.csv-unsure { background: linear-gradient(to right, var(--low-bg), transparent 80%); }
 
 /* Today: summary cards in a 2-column grid */
-.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s2) var(--s3); }
 .stat-label { display: block; font-size: 14px; color: var(--ink-soft); font-weight: 600; }
 .stat-value { font-size: 24px; font-variant-numeric: tabular-nums; }
 
-/* ---------------- Toast (inside the shell, just under the top bar) ---------------- */
-/* At the top, so it never covers the sticky total / Confirm button. Tap to dismiss. */
-.toast {
-  position: absolute; left: 50%; transform: translateX(-50%);
-  top: calc(var(--topbar-h) + 8px);
-  z-index: 30; width: calc(100% - 24px);
-  padding: 12px 16px; border-radius: 12px;
-  background: var(--ink); color: var(--bg); font-weight: 500;
-  box-shadow: 0 8px 24px var(--shadow-strong);
-}
-.toast.toast-ok { background: var(--ok-bg); color: var(--ok-ink); }
-.toast.toast-warn { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); }
-.toast.toast-error { background: var(--danger-bg); color: var(--danger-ink); border: 1px solid var(--danger-line); }
+/* "Add shop details" reminder at the top of Today (until the shop name is saved) */
+.shop-note { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; background: var(--low-bg); border-color: var(--low-bg); color: var(--low-ink); }
+.shop-note-title { font-weight: 700; }
+.shop-note-text { font-size: 14px; }
+.shop-note .btn { margin-top: var(--s1); }
 
-/* ---------------- Bottom navigation ---------------- */
-.bottom-nav {
-  position: relative; z-index: 1;
-  display: grid; grid-template-columns: repeat(3, 1fr);
-  height: calc(58px + env(safe-area-inset-bottom, 0px));
-  padding: 0 8px env(safe-area-inset-bottom, 0px);
-  background: var(--surface); border-top: 1px solid var(--border);
+.settings-card { display: flex; flex-direction: column; gap: var(--s2); scroll-margin-top: var(--s1); }
+.settings-card .card-title { margin: 0; }
+.settings-card .btn { align-self: stretch; }
+
+/* ---------------- Final polish: loading, mic blocked, sample order, demo notes ---------------- */
+/* First load: covers everything under the top bar until the server answers */
+.boot {
+  position: absolute; left: 0; right: 0; bottom: 0; top: var(--topbar-h); z-index: 25;
+  display: flex; align-items: center; justify-content: center; padding: var(--s4);
+  background: var(--bg); text-align: center;
 }
-.bottom-nav button {
-  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0;
-  min-height: 44px; padding: 0 0 6px; border: 0; background: transparent; cursor: pointer;
-  color: var(--ink-soft); font-size: 13px; font-weight: 600; line-height: 1.4;
-  -webkit-tap-highlight-color: transparent;
+.boot-box { display: flex; flex-direction: column; align-items: center; gap: var(--s2); max-width: 300px; color: var(--ink-soft); font-weight: 600; }
+.boot-title { color: var(--ink); }
+.spinner {
+  width: 32px; height: 32px; border-radius: 50%;
+  border: 3px solid var(--border); border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
 }
-.bottom-nav button[aria-current="page"] { color: var(--primary); }
-.bottom-nav button[aria-current="page"] .icon { stroke-width: 2.4; }
-.bottom-nav button:focus-visible { outline-offset: -4px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.mic-blocked { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-ink); font-weight: 600; }
+
+.sample-btn { margin-top: var(--s2); }
+
+.reset-row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.demo-note {
+  padding: 0 var(--s1); border-radius: 999px; background: var(--low-bg); color: var(--low-ink);
+  font-size: var(--fs-sm); font-weight: 700; line-height: 24px;
+}
+.settings-card #btn-demo-shop { align-self: flex-start; margin: 0; }
 
 /* ---------------- Wide screens: the app as a phone in the middle of the page ---------------- */
-/* The app inside looks exactly the same; only the frame around it changes. */
 @media (min-width: 600px) {
   body {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2);
     background: var(--frame-bg);
   }
   .app-shell {
@@ -410,7 +718,9 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
     border-radius: 36px;
     box-shadow: var(--frame-shadow);
   }
-  .shell-caption { display: block; font-size: 13px; color: var(--ink-soft); }
+  .topbar { padding-top: var(--s2); }
+  .bottom-nav { border-radius: 0 0 36px 36px; }
+  .shell-caption { display: block; font-size: var(--fs-sm); color: var(--ink-soft); }
 }
 
 /* No animation for people who asked for less motion: the honey ring stays still. */
@@ -420,261 +730,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   .mic.listening::after { opacity: 1; }
 }
 
-/* ---------------- Step 4 additions (app.js) ---------------- */
-
-/* Bill line: name + amount + remove on top, stepper row below. */
-.bill-lines li.bill-line {
-  grid-template-columns: 1fr auto auto;
-  gap: 4px 8px;
-}
-.bill-line .line-top { grid-column: 1; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.bill-line .line-amount { grid-column: 2; grid-row: 1; }
-.bill-line .line-remove { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
-.bill-line .line-meta { grid-column: 1 / span 2; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-
-/* Compact bill row (app shell):
-     name                   [− 2 +]   ₹68.54
-     strip ₹34.27/strip  ☀1 🌙1  [Dose]   ×
-     dose editor / cheaper / stock note (full width) */
-.bill-lines li.bill-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; padding: 5px 0; }
-.bill-lines li.bill-row > .line-top { grid-column: 1; grid-row: 1; line-height: 1.3; }
-.bill-lines li.bill-row > .stepper { grid-column: 2; grid-row: 1; align-self: center; }
-.bill-lines li.bill-row > .line-amount { grid-column: 3; grid-row: 1; text-align: right; }
-.bill-lines li.bill-row > .line-sub { grid-column: 1 / span 2; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; line-height: 1.3; color: var(--ink-soft); }
-.bill-lines li.bill-row > .line-remove { grid-column: 3; grid-row: 2; justify-self: end; align-self: center; width: 32px; height: 28px; font-size: 20px; border-radius: 8px; }
-.bill-row .line-sub .dose-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-left: 2px; }
-.bill-row .line-sub .dose-chip { padding: 0 6px; font-size: 13px; }
-.bill-row .line-sub .dose-text { font-size: 13px; }
-.bill-lines li.bill-row > .dose-editor,
-.bill-lines li.bill-row > .cheaper-chip,
-.bill-lines li.bill-row > .line-stock-note { grid-column: 1 / -1; grid-row: auto; margin-top: 4px; }
-.bill-row .line-sub .unit-label { font-weight: 600; color: var(--ink-soft); }
-.bill-row .line-sub .unit-price { font-size: 13px; }
-.bill-row .stepper { border-radius: 10px; }
-.bill-row .step-btn { width: 34px; height: 34px; font-size: 19px; }
-.bill-row .qty-val { min-width: 28px; }
-.bill-row .dose-edit { min-height: 26px; padding: 0 8px; border-radius: 8px; font-size: 12px; }
-.bill-row .chip-btn { min-height: 32px; }
-.bill-row .cheaper-chip { font-size: 14px; line-height: 1.3; padding: 3px 3px 3px 10px; }
-
-/* Rx tag: red outline only (inset shadow, so the tag keeps its size) */
-.rx-tag {
-  display: inline-block; padding: 0 6px; border-radius: 6px;
-  background: transparent; color: var(--danger-ink); box-shadow: inset 0 0 0 1px var(--danger-ink);
-  font-size: 13px; font-weight: 700; line-height: 20px; margin-left: 6px;
-}
-
-.stepper { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-.step-btn {
-  width: 44px; height: 44px; border: 0; background: var(--surface);
-  font-size: 22px; font-weight: 700; color: var(--primary); cursor: pointer;
-}
-.step-btn:hover, .step-btn:active { background: var(--accent-soft); }
-.qty-val { min-width: 40px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
-.unit-label { font-weight: 600; color: var(--ink); }
-.unit-price { font-size: 15px; color: var(--ink-soft); }
-
-.line-remove {
-  width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent;
-  color: var(--ink-soft); font-size: 26px; line-height: 1; cursor: pointer;
-}
-.line-remove:hover { background: var(--danger-bg); color: var(--danger-ink); }
-
-/* Question options: one big button per medicine. */
-.choice-item { display: flex; flex-direction: column; align-items: flex-start; flex: 1 1 100%; padding: 10px 14px; }
-.choice-name { font-weight: 700; }
-.choice-meta { font-size: 15px; font-weight: 500; color: var(--ink-soft); }
-.q-quick { min-width: 56px; text-align: center; font-size: 18px; }
-.choice-skip { background: var(--surface); border-style: dashed; color: var(--ink); }
-.choice-skip:hover { background: var(--accent-soft); border-color: var(--border); box-shadow: none; }
-
-/* Stock list */
-.list .item-side { grid-row: 1 / span 3; }
-.list .item-name .rx-tag { vertical-align: middle; }
-.item-stock { font-size: 15px; font-weight: 600; }
-
-/* Reset button after the first tap. */
-.btn-danger-outline.armed { background: var(--danger-ink); color: var(--surface); }
-
-/* ---------------- Step 4.5: salt intelligence ---------------- */
-
-/* "Same salt, ₹12 sasta: ..." under a bill line */
-.bill-line .cheaper-chip {
-  grid-column: 1 / -1; grid-row: 3;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  margin-top: 4px; padding: 6px 6px 6px 12px;
-  background: var(--ok-bg); border-radius: 10px;
-  font-size: 15px; color: var(--ok-ink);
-}
-.cheaper-text { flex: 1; min-width: 0; }
-.chip-btn {
-  flex: none; min-height: 44px; padding: 0 14px;
-  border: 1px solid var(--ok-line); border-radius: 10px;
-  background: var(--surface); color: var(--ok-ink); font-weight: 700; cursor: pointer;
-}
-.chip-btn:hover { background: var(--accent-soft); }
-
-/* Double-dose warning above the total */
-.dose-warning {
-  margin-top: 10px; padding: 10px 14px;
-  background: var(--warn-bg); color: var(--warn-ink);
-  border: 1px solid var(--warn-line); border-left: 5px solid var(--warn-ink); border-radius: 10px;
-  font-weight: 600;
-}
-.dose-warning p + p { margin-top: 6px; }
-
-/* ---------------- Step 4.6: customer, stock answers ---------------- */
-
-/* "+ Customer"  "+ Doctor" chips in one row; a chip becomes a small input, then "Sharma ji ×" */
-.person-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
-.pchip { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
-.pchip-add {
-  display: inline-flex; align-items: center; gap: 4px;
-  min-height: 34px; padding: 0 12px;
-  border: 1.5px dashed var(--border-input); border-radius: 999px; background: var(--surface);
-  color: var(--ink-soft); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer;
-}
-.pchip-add:hover { background: var(--accent-soft); }
-.pchip-plus { font-weight: 700; }
-.pchip-input {
-  width: 168px; max-width: 100%; min-height: 34px; padding: 0 12px;
-  border: 1px solid var(--accent); border-radius: 999px; background: var(--surface);
-  font-size: 14px; font-weight: 600;
-}
-/* Filled: one pill with the name and a × */
-.pchip.filled { background: var(--surface-warm); border: 1px solid var(--border); border-radius: 999px; }
-.pchip-value {
-  min-height: 32px; min-width: 0; padding: 0 2px 0 12px; border: 0; background: transparent;
-  font-size: 14px; font-weight: 700; color: var(--ink); cursor: pointer;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px;
-}
-.pchip-clear {
-  width: 30px; height: 32px; border: 0; border-radius: 999px; background: transparent;
-  color: var(--ink-soft); font-size: 18px; line-height: 1; cursor: pointer;
-}
-.pchip-clear:hover { background: var(--danger-bg); color: var(--danger-ink); }
-
-/* A line that needs more than is in stock */
-.bill-lines li.line-out .line-name, .bill-lines li.line-out .line-amount { color: var(--danger-ink); }
-.bill-lines li.line-out { background: linear-gradient(to right, var(--danger-bg), transparent 70%); }
-.line-stock-note { grid-column: 1 / -1; font-size: 14px; font-weight: 700; color: var(--danger-ink); }
-
-/* Answer panel for "kya khatam ho raha hai" / "kya expire ho raha hai" */
-.info-card { border: 1px solid var(--border); background: var(--surface-warm); border-radius: var(--radius); padding: 8px 8px 10px 14px; }
-.info-head { display: flex; align-items: center; justify-content: space-between; }
-.info-title { font-weight: 700; }
-.info-close { width: 44px; height: 44px; border: 0; background: transparent; font-size: 24px; color: var(--ink-soft); cursor: pointer; }
-.info-list { list-style: none; margin: 0; padding: 0 6px 0 0; columns: 2 220px; column-gap: 16px; }
-.info-list li { padding: 3px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; break-inside: avoid; }
-
-/* ---------------- Step 4.7: stock in, new medicine, stock tools ---------------- */
-
-/* Green "Stock aaya" card, clearly not the bill */
-.stockin-card { border-color: var(--ok-line); background: var(--ok-bg); }
-.stockin-card .bill-head h2 { display: flex; align-items: center; gap: 8px; color: var(--ok-ink); }
-.stockin-card .bill-lines li { border-bottom-color: var(--ok-line); }
-.stockin-qty { color: var(--ok-ink); }
-
-.newitem-card { border-color: var(--accent); }
-.newitem-card .notice { margin-top: 10px; }
-
-/* Forms: two columns on wider screens, one on narrow phones */
-.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; }
-.field { display: flex; flex-direction: column; gap: 4px; }
-.field-label { font-size: 14px; font-weight: 600; color: var(--ink-soft); }
-.field input, .field select, .csv-select {
-  min-height: 44px; padding: 0 12px; border: 1px solid var(--border-input); border-radius: 10px; background: var(--surface);
-}
-.form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
-
-/* Stock tab tools */
-.stock-tools { display: flex; flex-wrap: wrap; gap: 10px; }
-.stock-tools .btn { flex: 1 1 200px; }
-.file-btn { position: relative; }
-.file-btn:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
-.card-title { font-size: 18px; font-weight: 700; margin: 4px 0 8px; }
-.list .btn-edit {
-  grid-column: 1 / -1; justify-self: start; min-height: 44px; padding: 0 14px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--ink); font-weight: 600; cursor: pointer;
-}
-.list .btn-edit:hover { background: var(--accent-soft); }
-.list .edit-form { grid-column: 1 / -1; padding: 10px; background: var(--surface-warm); border-radius: 12px; }
-
-/* CSV preview: unsure rows stand out */
-.csv-row { grid-template-columns: 1fr !important; }
-.csv-row .csv-select { width: 100%; margin-top: 6px; }
-.csv-unsure { background: linear-gradient(to right, var(--low-bg), transparent 80%); }
-
-/* ---------------- Step 4.8: GST bill, payment, dosage, invoice, printing ---------------- */
-
-/* "Add shop details ›  ×": a small chip next to the "Bill" heading (gentle, not a warning) */
-.shop-chip {
-  display: inline-flex; align-items: center; min-width: 0;
-  border-radius: 999px; background: var(--low-bg); color: var(--low-ink);
-}
-.shop-chip-go {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
-  min-height: 30px; padding: 0 2px 0 12px; border: 0; background: transparent; color: inherit;
-  font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer;
-}
-.shop-chip-arrow { font-size: 16px; line-height: 1; }
-.shop-chip-x {
-  width: 28px; height: 30px; border: 0; border-radius: 999px; background: transparent; color: inherit;
-  font-size: 16px; line-height: 1; cursor: pointer;
-}
-
-/* One compact row below the lines: "Discount" chip (expands to % / ₹ + amount) and payment buttons */
-.bill-money { margin-top: 8px; }
-.money-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.disc-chip { display: inline-flex; align-items: center; }
-.disc-chip.filled .disc-btn { border-style: solid; border-color: var(--ok-line); background: var(--ok-bg); color: var(--ok-ink); }
-.disc-editor { display: inline-flex; align-items: center; gap: 4px; }
-.discount-type, .discount-value { min-height: 34px; border: 1px solid var(--border-input); border-radius: 10px; background: var(--surface); padding: 0 8px; font-size: 14px; }
-.discount-value { width: 76px; }
-/* GST breakdown: two label/amount pairs per row ("Subtotal ₹445 | Taxable ₹423.81 / CGST … | SGST …") */
-.breakdown { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 0 10px; margin: 6px 0 0; font-size: 14px; line-height: 1.4; font-variant-numeric: tabular-nums; }
-.breakdown dt, .breakdown dd { margin: 0; }
-.breakdown dd { text-align: right; }
-.breakdown .tax { color: var(--ink-soft); font-size: 13px; }
-.breakdown .disc { color: var(--ok-ink); font-weight: 600; }
-
-/* Payment mode: small segmented buttons, on the right of the discount chip */
-.payment-row {
-  display: inline-flex; margin-left: auto;
-  border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface);
-}
-.pay-btn { min-height: 34px; border: 0; border-left: 1px solid var(--border); border-radius: 0; background: var(--surface);
-  color: var(--ink); font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; padding: 0 9px; }
-.pay-btn:first-child { border-left: 0; }
-.pay-btn:hover { background: var(--accent-soft); }
-.pay-btn[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
-.pay-btn[data-mode="udhaar"][aria-pressed="true"] { background: var(--low-ink); border-color: var(--low-ink); }
-
-/* Dosage under a bill line */
-.bill-line .dose-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 15px; }
-.dose-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
-  background: var(--accent-soft); color: var(--primary); font-weight: 700; }
-.dose-icon { flex: none; }
-.dose-text { color: var(--ink); }
-.dose-edit { min-height: 44px; padding: 0 10px; border: 1px dashed var(--border-input); border-radius: 10px; background: transparent;
-  color: var(--ink-soft); font-weight: 600; cursor: pointer; }
-.dose-edit:hover { background: var(--accent-soft); }
-.bill-line .dose-editor { grid-column: 1 / -1; }
-
-/* Saved card: invoice preview, UPI */
-.saved-invoice { margin-top: 10px; display: flex; flex-direction: column; gap: 12px; }
-.saved-actions-3 { grid-template-columns: 1fr 1fr 1fr !important; }
-.upi-box { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 10px; }
-.upi-qr { width: 200px; height: auto; image-rendering: pixelated; border: 1px solid var(--border); border-radius: 8px; }
-.upi-id { font-weight: 700; }
-
-.settings-card { margin-top: 8px; }
-.field-wide { grid-column: 1 / -1; }
-.settings-card .btn { margin-top: 8px; }
-
+/* ---------------- Invoice + dosage slip (screen after saving, and printing) ---------------- */
 /* Invoice (screen and paper): black on white; only the shop name is chai brown */
-.invoice { background: var(--print-paper); color: var(--print-ink); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 14px; }
-.inv-head { text-align: center; border-bottom: 1px dashed var(--print-line); padding-bottom: 6px; }
+.invoice { background: var(--print-paper); color: var(--print-ink); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; font-size: 14px; }
+.inv-head { text-align: center; border-bottom: 1px solid var(--print-line); padding-bottom: 6px; }
 .inv-shop { font-size: 20px; font-weight: 700; color: var(--primary); }
 .inv-title { margin-top: 4px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; font-size: 13px; }
 .inv-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; margin: 8px 0; }
@@ -690,14 +749,14 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .inv-thanks { text-align: center; margin-top: 10px; font-weight: 600; }
 
 /* Dosage slip: big and simple for elderly patients (black on white) */
-.slip { background: var(--print-paper); color: var(--print-ink); border: 2px solid var(--print-ink); border-radius: 10px; padding: 12px; }
+.slip { background: var(--print-paper); color: var(--print-ink); border: 2px solid var(--print-ink); border-radius: var(--radius); padding: 12px; }
 .slip-title { font-size: 20px; font-weight: 700; text-align: center; margin-bottom: 4px; }
 .slip-for { text-align: center; font-size: 16px; margin-bottom: 6px; }
 .slip-row { border-top: 1px solid var(--print-line); padding: 10px 0; }
 .slip-name { font-size: 22px; font-weight: 700; }
 .slip-times { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; text-align: center; }
-.slip-time { border: 1px solid var(--print-ink); border-radius: 10px; padding: 6px 2px; }
-.slip-time.off { opacity: 0.35; border-style: dashed; }
+.slip-time { border: 1px solid var(--print-ink); border-radius: var(--radius); padding: 6px 2px; }
+.slip-time.off { opacity: 0.35; }
 .slip-count { font-size: 26px; font-weight: 800; line-height: 1.1; }
 .slip-label { font-size: 13px; }
 .slip-extra { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 18px; font-weight: 600; align-items: center; }
@@ -728,13 +787,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   .paper-80mm .inv-table th:nth-child(2), .paper-80mm .inv-table td:nth-child(2),
   .paper-80mm .inv-table th:nth-child(3), .paper-80mm .inv-table td:nth-child(3) { display: none; }   /* batch / expiry */
   .paper-80mm .inv-sums { max-width: none; }
-  .paper-80mm .slip { page-break-before: auto; break-before: auto; border-top: 1px dashed var(--print-ink); margin-top: 4mm; padding-top: 3mm; }
+  .paper-80mm .slip { page-break-before: auto; break-before: auto; border-top: 1px solid var(--print-ink); margin-top: 4mm; padding-top: 3mm; }
   .paper-80mm .slip-name { font-size: 16px; }
   .paper-80mm .slip-count { font-size: 20px; }
   .paper-80mm .slip-extra { font-size: 13px; }
 }
-
-/* Saved card: Print + WhatsApp side by side, New bill full width (fits a 390 px phone) */
-.saved-actions-3 { grid-template-columns: 1fr 1fr !important; }
-.saved-actions-3 #btn-new { grid-column: 1 / -1; }
-.saved-actions .btn { min-width: 0; text-align: center; }

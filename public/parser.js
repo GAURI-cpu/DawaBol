@@ -1,20 +1,20 @@
 /*
  * parser.js — turns what the shopkeeper says into bill lines.
  *
- * Works in the browser (window.DawaParser) and in Node (require('./public/parser.js')).
+ * Works in the browser (window.PharmiParser) and in Node (require('./public/parser.js')).
  * No dependencies. It does NOT search the stock: the app sends each spokenName
  * (plus strength) to GET /api/match and then calls decide() on the result.
  *
  * Typical use:
- *   const segments = DawaParser.parse('Dolo 650 do patta, Pan-D ek strip');
+ *   const segments = PharmiParser.parse('Dolo 650 do patta, Pan-D ek strip');
  *   // -> [{ spokenName: 'dolo', strength: '650', qty: 2, unit: 'pack', ... },
  *   //     { spokenName: 'pan d', strength: '',  qty: 1, unit: 'pack', ... }]
  */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  if (typeof window !== 'undefined') window.DawaParser = api;
-  else if (root) root.DawaParser = api;
+  if (typeof window !== 'undefined') window.PharmiParser = api;
+  else if (root) root.PharmiParser = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 

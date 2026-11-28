@@ -1,4 +1,4 @@
-# DawaBol — voice-first billing for Indian chemist shops.
+# Pharmi — voice-first billing for Indian chemist shops.
 # Plain Node server (built-ins only, no npm packages), serves public/ on port 3000.
 FROM node:20-alpine
 

@@ -1,17 +1,17 @@
-# DawaBol: run with `docker compose up` (or `docker-compose up`), then open http://localhost:3000
+# Pharmi: run with `docker compose up` (or `docker-compose up`), then open http://localhost:3000
 # Works with no .env file: GEMINI_API_KEY is optional and defaults to empty.
 services:
-  dawabol:
+  pharmi:
     build: .
-    container_name: dawabol
+    container_name: pharmi
     ports: ["3000:3000"]
     environment:
       - PORT=3000
       - DB_DIR=/app/storage
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     volumes:
-      - dawabol-data:/app/storage   # bills and stock survive restarts
+      - pharmi-data:/app/storage   # bills and stock survive restarts
     restart: unless-stopped
 
 volumes:
-  dawabol-data:
+  pharmi-data:

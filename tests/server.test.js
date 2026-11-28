@@ -2,7 +2,7 @@
  * server.test.js — checks the bill maths, udhaar and settings through the real HTTP API.
  * Run:  node tests/server.test.js
  * Starts server.js on a free port with a throw-away copy of data/stock.demo.json
- * (DAWABOL_DATA_DIR), so the shop's real data/db.json is never touched.
+ * (PHARMI_DATA_DIR), so the shop's real data/db.json is never touched.
  * Prints PASS/FAIL for each test and a final count; exits with code 1 if anything fails.
  */
 const { spawn } = require('child_process');
@@ -13,7 +13,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://localhost:${PORT}`;
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dawabol-test-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pharmi-test-'));
 fs.copyFileSync(path.join(ROOT, 'data', 'stock.demo.json'), path.join(tmp, 'stock.demo.json'));
 
 let passed = 0, failed = 0;
@@ -34,7 +34,7 @@ const call = async (method, p, body) => {
 };
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-  env: { ...process.env, PORT: String(PORT), DAWABOL_DATA_DIR: tmp }, stdio: ['ignore', 'ignore', 'inherit']
+  env: { ...process.env, PORT: String(PORT), PHARMI_DATA_DIR: tmp }, stdio: ['ignore', 'ignore', 'inherit']
 });
 
 (async () => {

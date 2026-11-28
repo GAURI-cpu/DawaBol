@@ -1,23 +1,23 @@
 /*
- * app.js — DawaBol voice billing logic (Step 4).
+ * app.js — Pharmi voice billing logic (Step 4).
  *
- * Needs (loaded before this file): parser.js -> window.DawaParser, ui.js -> window.DawaUI.
+ * Needs (loaded before this file): parser.js -> window.PharmiParser, ui.js -> window.PharmiUI.
  * Plain browser JavaScript, no libraries. All text goes in with textContent (never innerHTML).
  *
  * The single entry point is handleText(text): the mic and the typing box both call it,
  * so speaking and typing behave exactly the same.
- * For testing: window.DawaApp = { handleText, getBill }.
+ * For testing: window.PharmiApp = { handleText, getBill }.
  */
 (function () {
   'use strict';
 
-  const P = window.DawaParser;
-  const UI = window.DawaUI || { t: k => k, showToast: () => {}, setView: () => {}, getLang: () => 'en' };
+  const P = window.PharmiParser;
+  const UI = window.PharmiUI || { t: k => k, showToast: () => {}, setView: () => {}, getLang: () => 'en' };
   const t = (key, vars) => UI.t(key, vars);
   const $ = id => document.getElementById(id);
 
-  // The API lives on the same server. DAWA_API_BASE lets a test run this file against another host.
-  const API = window.DAWA_API_BASE || '';
+  // The API lives on the same server. PHARMI_API_BASE lets a test run this file against another host.
+  const API = window.PHARMI_API_BASE || '';
 
   /* ================================================================ *
    * State
@@ -43,8 +43,15 @@
     warnings: [],              // double-dose warnings from /api/check
     spokenWarnings: new Set(), // ingredients already warned about out loud (once per bill)
     lastCheckKey: '',          // ids last sent to /api/check
+    step: 'bill',              // "bill" (lines + total + Next) or "checkout" (payment, customer, tax, Save)
     queue: Promise.resolve()   // makes sure one utterance is finished before the next starts
   };
+
+  // Screen-only state (what is unfolded): one bill row, one cheaper card, the dose warning, tax details.
+  let expandedKey = null;
+  let cheaperKey = null;
+  let warnOpen = false;
+  let taxOpen = false;
 
   /* ================================================================ *
    * Small helpers
@@ -153,8 +160,12 @@
     try { res = await fetch(API + path, opts); }
     catch (e) { return { status: 0, data: { error: t('networkError') } }; }
     let data = {};
-    try { data = await res.json(); } catch (e) { /* empty body */ }
-    return { status: res.status, data: data || {} };
+    try { data = await res.json(); } catch (e) { /* empty or non-JSON body */ }
+    if (!data || typeof data !== 'object') data = {};
+    // Only short, readable messages reach the screen: server faults and odd bodies become t('error').
+    if (res.status >= 500 || (data.error !== undefined && typeof data.error !== 'string')) data.error = t('error');
+    else if (res.status >= 400 && !data.error) data.error = t('error');
+    return { status: res.status, data };
   }
 
   /* ================================================================ *
@@ -189,18 +200,41 @@
     window.speechSynthesis.speak(u);
   }
 
-  // Show a reply under "You said" and speak it (quiet = show only).
+  // Show a reply in the caption above the mic and speak it (quiet = show only).
   function say(text, quiet) {
     $('reply').textContent = text || '';
+    showCaption();
     if (!quiet) speak(text);
   }
 
-  // Show what was heard (live or final) in the "You said" box.
+  // Show what was heard (live or final) in the caption above the mic.
   function showHeard(text) {
     const heard = $('heard');
     heard.textContent = text || '…';
     heard.dataset.filled = text ? '1' : '';
-    heard.title = text || '';          // the box shows 2 lines at most; the full text is in the tooltip
+    heard.title = text || '';          // the caption shows 2 lines at most; the full text is in the tooltip
+    showCaption();
+  }
+
+  // The caption bubble: visible while there is something to show, fades 6 s after the last change
+  // (it stays while the mic is listening).
+  let captionTimer = null;
+  function showCaption() {
+    const cap = $('caption');
+    if (!cap || !cap.classList) return;
+    clearTimeout(captionTimer);
+    const hasText = $('heard').dataset.filled === '1' || !!$('reply').textContent;
+    if (!hasText) { cap.classList.remove('show'); cap.hidden = true; return; }
+    cap.hidden = false;
+    void cap.offsetWidth;                // start the fade-in from the hidden state
+    cap.classList.add('show');
+    if (!state.listening) captionTimer = setTimeout(hideCaption, 6000);
+  }
+  function hideCaption() {
+    const cap = $('caption');
+    if (!cap || !cap.classList) return;
+    cap.classList.remove('show');
+    captionTimer = setTimeout(() => { if (!cap.classList.contains('show')) cap.hidden = true; }, 300);
   }
 
   /* ================================================================ *
@@ -263,13 +297,39 @@
     setDoctor('');
     setCustomer('');
     clearInsights();
-    $('saved').hidden = true;
-    billCard().hidden = false;
+    state.step = 'bill';
+    expandedKey = cheaperKey = doseEditKey = null;
+    warnOpen = false;
     render();
   }
 
-  // The card that holds the bill lines (hidden while the "saved" card is shown).
-  function billCard() { return $('bill-lines').parentElement; }
+  // Step 1 -> 2: "Next" opens Checkout (pending questions are asked first).
+  function goCheckout() {
+    if (!state.lines.length) { render(); return say(t('billEmpty')); }
+    if (state.questions.length) { render(); return say(spokenPrompt(state.questions[0])); }
+    state.step = 'checkout';
+    expandedKey = cheaperKey = doseEditKey = null;
+    render();
+    const main = $('main');
+    if (main) main.scrollTop = 0;
+  }
+
+  // Step 2 -> 1: "‹ Bill"
+  function goBill() {
+    state.step = 'bill';
+    render();
+  }
+
+  // Show the right step: Bill, Checkout, or the "saved" card.
+  function renderSteps() {
+    if (!state.lines.length && state.step === 'checkout') state.step = 'bill';
+    const saved = !!state.saved;
+    $('bill-card').hidden = saved || state.step !== 'bill';
+    $('checkout').hidden = saved || state.step !== 'checkout';
+    $('saved').hidden = !saved;
+    const view = $('view-bill');
+    if (view && view.dataset) view.dataset.step = saved ? 'saved' : state.step;
+  }
 
   /* ================================================================ *
    * Questions
@@ -402,6 +462,7 @@
   // Match every spoken medicine at once, then add them in the order they were said.
   async function addSegments(segments) {
     state.focus = 'bill';
+    state.step = 'bill';          // new medicines: show them on the Bill step
     const [results, saltNames] = await Promise.all([Promise.all(segments.map(fetchMatch)), loadSaltNames()]);
     for (let i = 0; i < segments.length; i++) await applyMatch(segments[i], results[i], saltNames);
   }
@@ -417,13 +478,13 @@
     if (saltNamesPromise) return saltNamesPromise;
     saltNamesPromise = (async () => {
       try {
-        const cached = JSON.parse(window.sessionStorage.getItem('dawabol.saltNames') || 'null');
+        const cached = JSON.parse(window.sessionStorage.getItem('pharmi_saltNames') || 'null');
         if (Array.isArray(cached) && cached.length) return cached;
       } catch (e) { /* storage blocked */ }
       const res = await api('/api/salts/names');
       const names = res.status === 200 && Array.isArray(res.data.names) ? res.data.names : [];
       if (names.length) {
-        try { window.sessionStorage.setItem('dawabol.saltNames', JSON.stringify(names)); } catch (e) { /* ignore */ }
+        try { window.sessionStorage.setItem('pharmi_saltNames', JSON.stringify(names)); } catch (e) { /* ignore */ }
       } else {
         saltNamesPromise = null;   // try again next time
       }
@@ -580,9 +641,8 @@
       state.lines = [];
       state.questions = [];
       clearInsights();
+      state.step = 'bill';
       render();
-      billCard().hidden = true;
-      $('saved').hidden = false;
       $('saved-billno').textContent = `#${bill.billNo} · ${money(bill.total)} · ${t('pay_' + bill.paymentMode)}`;
       $('btn-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent(whatsappText(bill));
       showSavedInvoice(bill);
@@ -594,13 +654,16 @@
       UI.showToast(res.data.error, 'warn');
       return say(res.data.error);
     }
-    UI.showToast(res.data.error || t('error'), 'error');
+    // Any other failure: the bill stays exactly as it is, so nothing is lost.
+    UI.showToast(t('saveFailed'), 'error');
+    render();
+    return say(t('saveFailed'));
   }
 
   // Plain-text bill for WhatsApp.
   function whatsappText(bill) {
     const when = new Date(bill.time).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-    const rows = ['DawaBol', `Bill #${bill.billNo}`, when].concat(bill.customer ? [bill.customer] : [], ['']);
+    const rows = ['Pharmi', `Bill #${bill.billNo}`, when].concat(bill.customer ? [bill.customer] : [], ['']);
     if (bill.doctor) rows.splice(rows.length - 1, 0, bill.doctor);
     bill.lines.forEach(l => {
       rows.push(`${l.name} × ${formatQty(l.qty)}${l.unit === 'tab' ? ' ' + t('tablet') : ''} = ${money(l.amount)}`);
@@ -732,45 +795,81 @@
    * Customer name, repeat order, shop questions
    * ================================================================ */
 
-  // Set (or clear) the customer name for this bill and show it in the box above the bill.
+  // Set (or clear) the customer name for this bill (Checkout row + the grey line under "Bill").
   function setCustomer(name) {
     state.customer = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     const input = $('customer-input');
     if (input) input.value = state.customer;
     showPersonChip('customer');
+    renderPeople();
   }
 
-  // "+ Customer" and "+ Doctor" chips next to the "Bill" heading (built once).
-  // Tap a chip -> a small inline input; when filled the chip shows the name ("Sharma ji ×").
-  // Voice still fills them through setCustomer / setDoctor. Ids kept for the rest of the code:
-  // customer-input, customer-clear, doctor-input, doctor-clear.
+  // "Sharma ji · Dr. Mehta" under the "Bill" title (only when one of them is set).
+  function renderPeople() {
+    const line = $('bill-people');
+    if (!line) return;
+    const text = [state.customer, state.doctor].filter(Boolean).join(' · ');
+    line.textContent = text;
+    line.hidden = !text;
+  }
+
+  // A small chevron (›) for rows that open.
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgIcon(d, cls) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'icon ' + (cls || ''));
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+    return svg;
+  }
+  const CHEVRON = 'M9 6l6 6-6 6';
+  const CHEVRON_DOWN = 'M6 9l6 6 6-6';
+  const WARN_ICON = 'M12 4l9 16H3zM12 10v4.5M12 17.5v.01';
+
+  // A Checkout row: "Customer ........ Sharma ji ›" — tap it to open an inline editor below.
+  // Returns { wrap, head, value, editor }. The row is open while wrap.dataset.editing is "1".
+  function coRow(id, labelKey) {
+    const wrap = el('div', 'co-row');
+    wrap.id = id + '-chip';
+    const head = el('button', 'co-row-btn');
+    head.type = 'button';
+    head.id = id + '-add';
+    head.setAttribute('aria-expanded', 'false');
+    const label = el('span', 'co-label', t(labelKey));
+    label.dataset.i18n = labelKey;
+    const value = el('span', 'co-value');
+    value.id = id + '-value';
+    head.appendChild(label);
+    head.appendChild(value);
+    head.appendChild(svgIcon(CHEVRON, 'co-chev'));
+    const editor = el('div', 'co-editor');
+    editor.id = id + '-editor';
+    wrap.appendChild(head);
+    wrap.appendChild(editor);
+    return { wrap, head, value, editor };
+  }
+
+  // The "Customer" and "Doctor" rows on Checkout (built once). Voice still fills them through
+  // setCustomer / setDoctor. Ids kept: customer-input, customer-clear, doctor-input, doctor-clear.
   function buildCustomerRow() {
     if ($('customer-input')) return;
-    const row = el('div', 'person-row');
-    row.appendChild(personChip('customer', 40, v => { state.customer = v; }));
-    row.appendChild(personChip('doctor', 60, v => { state.doctor = v; }));
-    $('bill-head').appendChild(row);          // same row as the "Bill" heading, to save height
+    const box = $('bill-money');
+    box.appendChild(personChip('customer', 40, v => { state.customer = v; }));
+    box.appendChild(personChip('doctor', 60, v => { state.doctor = v; }));
     showPersonChip('customer');
     showPersonChip('doctor');
   }
 
-  // One chip: a "+ Customer" button, the inline input, the filled value and a × button.
-  // showPersonChip() decides which of them are visible.
+  // One row: label + value (or "Add"); open it to type the name, × clears it.
   function personChip(kind, maxLength, store) {
     const label = kind + 'Label';                                  // customerLabel / doctorLabel
     const clearKey = kind === 'customer' ? 'clearCustomer' : 'clearDoctor';
-    const wrap = el('div', 'pchip');
-    wrap.id = kind + '-chip';
+    const { wrap, head, editor } = coRow(kind, label);
 
-    const add = el('button', 'pchip-add');
-    add.type = 'button';
-    add.id = kind + '-add';
-    add.appendChild(el('span', 'pchip-plus', '+'));
-    const addText = el('span', '', t(label));
-    addText.dataset.i18n = label;
-    add.appendChild(addText);
-
-    const input = el('input', 'pchip-input');
+    const input = el('input', 'co-input');
     input.id = kind + '-input';
     input.type = 'text';
     input.maxLength = maxLength;
@@ -780,42 +879,50 @@
     input.setAttribute('aria-label', t(label));
     input.dataset.i18nAria = label;
 
-    const value = el('button', 'pchip-value');
-    value.type = 'button';
-    value.id = kind + '-value';
-
-    const clearBtn = el('button', 'pchip-clear', '×');
+    const clearBtn = el('button', 'co-clear', '×');
     clearBtn.id = kind + '-clear';
     clearBtn.type = 'button';
     clearBtn.setAttribute('aria-label', t(clearKey));
     clearBtn.dataset.i18nAria = clearKey;
 
-    const edit = () => { wrap.dataset.editing = '1'; showPersonChip(kind); input.focus(); };
-    add.addEventListener('click', edit);
-    value.addEventListener('click', edit);
-    input.addEventListener('input', () => store(input.value.replace(/\s+/g, ' ').trim().slice(0, maxLength)));
+    head.addEventListener('click', () => {
+      wrap.dataset.editing = wrap.dataset.editing === '1' ? '' : '1';
+      showPersonChip(kind);
+      if (wrap.dataset.editing === '1') input.focus();
+    });
+    input.addEventListener('input', () => {
+      store(input.value.replace(/\s+/g, ' ').trim().slice(0, maxLength));
+      renderPeople();
+    });
     input.addEventListener('blur', () => { wrap.dataset.editing = ''; showPersonChip(kind); });
     input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
-    clearBtn.addEventListener('click', () => { if (kind === 'customer') setCustomer(''); else setDoctor(''); });
+    clearBtn.addEventListener('pointerdown', e => e.preventDefault());   // keep the input open while clearing
+    clearBtn.addEventListener('click', () => {
+      if (kind === 'customer') setCustomer(''); else setDoctor('');
+      input.focus();
+    });
 
-    [add, input, value, clearBtn].forEach(n => wrap.appendChild(n));
+    editor.appendChild(input);
+    editor.appendChild(clearBtn);
     return wrap;
   }
 
-  // Show the right parts of a chip: "+ Customer" (empty), the input (editing) or "Sharma ji ×" (filled).
+  // Show a row's value ("Sharma ji" or "Add") and open / close its editor.
+  // The Doctor row is shown only when the bill has an Rx medicine or a doctor is already set.
   function showPersonChip(kind) {
     const wrap = $(kind + '-chip');
     if (!wrap || !wrap.dataset) return;
     const val = kind === 'customer' ? state.customer : state.doctor;
     const editing = wrap.dataset.editing === '1';
-    $(kind + '-add').hidden = editing || !!val;
-    $(kind + '-input').hidden = !editing;
     const value = $(kind + '-value');
-    value.hidden = editing || !val;
-    value.textContent = val || '';
-    value.setAttribute('aria-label', t(kind + 'Label') + ': ' + (val || ''));
-    $(kind + '-clear').hidden = editing || !val;
-    wrap.classList.toggle('filled', !!val && !editing);
+    value.textContent = val || t('add');
+    value.classList.toggle('empty', !val);
+    $(kind + '-add').setAttribute('aria-expanded', String(editing));
+    $(kind + '-editor').hidden = !editing;
+    $(kind + '-clear').hidden = !val;
+    wrap.classList.toggle('filled', !!val);
+    wrap.classList.toggle('open', editing);
+    if (kind === 'doctor') wrap.hidden = !(val || editing || state.lines.some(l => l.item.rx === true));
   }
 
   // Number words for speaking quantities: "ek patta", "do patte", "one strip".
@@ -849,6 +956,7 @@
     if (state.saved) resetBill();
     setCustomer(bill.customer || name);
     state.info = null;
+    state.step = 'bill';
     const parts = [];
     const missing = [];
     for (const old of bill.lines) {
@@ -1323,6 +1431,7 @@
     const input = $('doctor-input');
     if (input) input.value = state.doctor;
     showPersonChip('doctor');
+    renderPeople();
   }
 
   // The bill line whose brand sounds like a spoken name ("dolo" -> Dolo 650 Tablet).
@@ -1377,7 +1486,6 @@
   }
 
   // Small inline SVG icons: sun (morning), high sun (afternoon), moon (night), plate (food).
-  const SVG_NS = 'http://www.w3.org/2000/svg';
   function icon(kind, size) {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -1406,11 +1514,12 @@
     return svg;
   }
 
-  // Under a bill line: icons + text for the dosage, and a button to add/edit it.
+  // In an opened bill row: icons + text for the dosage (null if there is none).
   function dosageRow(line) {
     const row = el('div', 'dose-row');
     const d = line.dosage;
-    if (d) {
+    if (!d) return null;
+    {
       [['morning', d.morning], ['afternoon', d.afternoon], ['night', d.night]].forEach(([kind, n]) => {
         if (!n) return;
         const chip = el('span', 'dose-chip');
@@ -1422,9 +1531,6 @@
       const extra = [d.food ? t('food_' + d.food) : '', d.days ? t('doseDays', { n: d.days }) : '', d.note || ''].filter(Boolean).join(' · ');
       if (extra) row.appendChild(el('span', 'dose-text', extra));
     }
-    const edit = button('dose-edit', d ? t('editDose') : t('addDose'), () => { openDoseEditor(line); });
-    edit.setAttribute('aria-label', `${d ? t('editDose') : t('addDose')}: ${displayName(line.item)}`);
-    row.appendChild(edit);
     return row;
   }
 
@@ -1479,42 +1585,44 @@
   }
 
   /* ================================================================ *
-   * Money block on the bill: discount input, breakdown, payment buttons
+   * Checkout: payment buttons, Discount row, tax details (+ the shop-details reminder on Today)
    * ================================================================ */
 
-  // The small "Add shop details ›" chip is shown until settings are saved or it is dismissed.
-  const SHOP_CHIP_KEY = 'dawabol.shopChipDismissed';
-  function shopChipDismissed() {
-    try { return localStorage.getItem(SHOP_CHIP_KEY) === '1'; } catch (e) { return false; }
-  }
-  function dismissShopChip() {
-    try { localStorage.setItem(SHOP_CHIP_KEY, '1'); } catch (e) { /* private mode: hide for this visit only */ }
-  }
-
-  // Build the money controls once, inside the bill card, above the sticky total:
-  // one row with the "Discount" chip (expands into % / ₹ + amount) and the payment buttons,
-  // then the GST breakdown. Also the shop-details chip next to the "Bill" heading.
+  // Build the Checkout controls once, inside #bill-money:
+  // 4 big payment buttons, then the Customer / Doctor rows (buildCustomerRow), the Discount row
+  // (opens into % / ₹ + amount) and "Tax details ▾" with the GST breakdown (folded by default).
   function buildMoneyControls() {
-    if ($('bill-money')) return;
-    const card = billCard();
+    if ($('discount-chip')) return;
+    const box = $('bill-money');
 
-    const money = el('div', 'bill-money');
-    money.id = 'bill-money';
-    const row = el('div', 'money-row');
+    const pay = el('div', 'payment-row');
+    pay.id = 'payment-row';
+    pay.setAttribute('role', 'group');
+    pay.setAttribute('aria-label', t('payment'));
+    pay.dataset.i18nAria = 'payment';
+    ['cash', 'upi', 'card', 'udhaar'].forEach(mode => {
+      const b = button('pay-btn', null, () => { state.paymentMode = mode; render(); });
+      const key = mode === 'udhaar' ? 'payBtnUdhaar' : 'pay_' + mode;   // short label on the button
+      const label = el('span', '', t(key));
+      label.dataset.i18n = key;
+      b.appendChild(label);
+      b.dataset.mode = mode;
+      pay.appendChild(b);
+    });
+    box.appendChild(pay);
 
-    const disc = el('div', 'disc-chip');
-    disc.id = 'discount-chip';
-    const chip = el('button', 'pchip-add disc-btn');
-    chip.type = 'button';
+    buildCustomerRow();
+
+    const { wrap: disc, head: chip, editor, value: discText } = coRow('discount', 'discount');
+    discText.id = 'discount-value-text';     // 'discount-value' is the amount input
     chip.id = 'discount-btn';
-    const editor = el('div', 'disc-editor');
-    editor.id = 'discount-editor';
     const label = el('label', 'visually-hidden', t('discount'));
     label.setAttribute('for', 'discount-value');
     label.dataset.i18n = 'discount';
     const type = el('select', 'discount-type');
     type.id = 'discount-type';
     type.setAttribute('aria-label', t('discountType'));
+    type.dataset.i18nAria = 'discountType';
     [['percent', '%'], ['flat', '₹']].forEach(([v, txt]) => { const o = el('option', '', txt); o.value = v; type.appendChild(o); });
     const value = el('input', 'discount-value');
     value.id = 'discount-value';
@@ -1526,69 +1634,62 @@
     value.addEventListener('change', apply);
     type.addEventListener('change', apply);
     value.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); value.blur(); } });
-    chip.addEventListener('click', () => { disc.dataset.editing = '1'; showDiscountChip(); value.focus(); });
-    // Close the editor when focus leaves both the % / ₹ box and the amount.
-    disc.addEventListener('focusout', e => {
+    chip.addEventListener('click', () => {
+      disc.dataset.editing = disc.dataset.editing === '1' ? '' : '1';
+      showDiscountChip();
+      if (disc.dataset.editing === '1') value.focus();
+    });
+    // Close the editor when focus leaves both the % / ₹ box and the amount (not when it moves to the row itself).
+    editor.addEventListener('focusout', e => {
       if (e.relatedTarget && disc.contains(e.relatedTarget)) return;
       disc.dataset.editing = '';
       showDiscountChip();
     });
     editor.appendChild(label); editor.appendChild(type); editor.appendChild(value);
-    disc.appendChild(chip); disc.appendChild(editor);
-    row.appendChild(disc);
+    box.appendChild(disc);
 
-    const pay = el('div', 'payment-row');
-    pay.id = 'payment-row';
-    pay.setAttribute('role', 'group');
-    pay.setAttribute('aria-label', t('payment'));
-    ['cash', 'upi', 'card', 'udhaar'].forEach(mode => {
-      const b = button('pay-btn', t('pay_' + mode), () => { state.paymentMode = mode; render(); });
-      b.dataset.mode = mode;
-      pay.appendChild(b);
-    });
-    row.appendChild(pay);
-    money.appendChild(row);
+    // "Tax details ▾" -> Subtotal, Discount, Taxable value, CGST, SGST, Round off
+    const toggle = el('button', 'tax-toggle');
+    toggle.type = 'button';
+    toggle.id = 'tax-toggle';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', 'bill-breakdown');
+    const tl = el('span', '', t('taxDetails'));
+    tl.dataset.i18n = 'taxDetails';
+    toggle.appendChild(tl);
+    toggle.appendChild(svgIcon(CHEVRON_DOWN, 'tax-chev'));
+    toggle.addEventListener('click', () => { taxOpen = !taxOpen; renderMoney(); });
+    box.appendChild(toggle);
 
     const breakdown = el('dl', 'breakdown');
     breakdown.id = 'bill-breakdown';
-    money.appendChild(breakdown);
-    card.insertBefore(money, $('bill-foot'));
+    box.appendChild(breakdown);
 
-    // "Add shop details ›  ×" next to the "Bill" heading
-    const note = el('div', 'shop-chip');
-    note.id = 'shop-note';
-    const go = el('button', 'shop-chip-go');
-    go.type = 'button';
-    const goText = el('span', '', t('shopChip'));
-    goText.dataset.i18n = 'shopChip';
-    go.appendChild(goText);
-    const arrow = el('span', 'shop-chip-arrow', '›');
-    arrow.setAttribute('aria-hidden', 'true');
-    go.appendChild(arrow);
-    go.addEventListener('click', () => { UI.setView('today'); const s = $('settings-card'); if (s && s.scrollIntoView) s.scrollIntoView(); });
-    const x = button('shop-chip-x', '×', () => { dismissShopChip(); note.hidden = true; });
-    x.setAttribute('aria-label', t('close'));
-    x.dataset.i18nAria = 'close';
-    note.appendChild(go);
-    note.appendChild(x);
-    $('bill-head').appendChild(note);
+    // Today tab: "Add shop details" card -> Settings
+    const go = $('btn-shop-settings');
+    if (go) go.addEventListener('click', () => {
+      const s = $('settings-card');
+      if (s && s.scrollIntoView) s.scrollIntoView({ block: 'start' });
+      const first = $('set-shopName');
+      if (first) first.focus({ preventScroll: true });
+    });
   }
 
-  // The discount chip: "+ Discount" or "Discount 10%" — or the open % / ₹ editor.
+  // The Discount row: "Discount ...... 10%" or "Add" — or the open % / ₹ editor under it.
   function showDiscountChip() {
     const disc = $('discount-chip');
     if (!disc || !disc.dataset) return;
     const editing = disc.dataset.editing === '1';
-    const chip = $('discount-btn');
-    chip.hidden = editing;
+    const value = $('discount-value-text');
+    value.textContent = state.discount ? `−${discountLabel()}` : t('add');
+    value.classList.toggle('empty', !state.discount);
+    $('discount-btn').setAttribute('aria-expanded', String(editing));
     $('discount-editor').hidden = !editing;
-    clear(chip);
-    if (!state.discount) chip.appendChild(el('span', 'pchip-plus', '+'));
-    chip.appendChild(el('span', '', state.discount ? `${t('discount')} ${discountLabel()}` : t('discount')));
     disc.classList.toggle('filled', !!state.discount);
+    disc.classList.toggle('open', editing);
   }
 
-  // Fill in the money block (called on every render).
+  // Fill in the Checkout money block and the Today reminder (called on every render).
   function renderMoney() {
     const box = $('bill-breakdown');
     if (!box || !box.appendChild) return;
@@ -1600,27 +1701,38 @@
     };
     if (state.lines.length) {
       row(t('subtotal'), money(tot.subtotal));
-      if (tot.discountAmount) row(`${t('discount')} (${discountLabel()})`, '−' + money(tot.discountAmount), 'disc');
-      row(t('taxable'), money(tot.taxable), 'tax');
-      row('CGST', money(tot.cgst), 'tax');
-      row('SGST', money(tot.sgst), 'tax');
-      if (tot.roundOff) row(t('roundOff'), money(tot.roundOff), 'tax');
+      row(state.discount ? `${t('discount')} (${discountLabel()})` : t('discount'), tot.discountAmount ? '−' + money(tot.discountAmount) : money(0), 'disc');
+      row(t('taxable'), money(tot.taxable));
+      row('CGST', money(tot.cgst));
+      row('SGST', money(tot.sgst));
+      row(t('roundOff'), money(tot.roundOff));
     }
-    // An empty bill shows only the friendly "Hold the mic" message, not the money controls.
-    const block = $('bill-money');
-    if (block) block.hidden = !state.lines.length;
+    box.hidden = !taxOpen;
+    const toggle = $('tax-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(taxOpen));
+      toggle.classList.toggle('open', taxOpen);
+    }
+    const total = $('checkout-total');
+    if (total) total.textContent = money(tot.total);
     const type = $('discount-type'), value = $('discount-value');
     if (type && value && document.activeElement !== value) {
       type.value = state.discount ? state.discount.type : 'percent';
       value.value = state.discount ? String(state.discount.value) : '';
     }
     showDiscountChip();
+    showPersonChip('customer');
+    showPersonChip('doctor');
     const pay = $('payment-row');
     if (pay && pay.children) {
       [].forEach.call(pay.children, b => b.setAttribute && b.setAttribute('aria-pressed', String(b.dataset.mode === state.paymentMode)));
     }
+    // "Add shop details": a card on Today and a dot on the Today tab, until a shop name is saved.
+    const needShop = !(state.settings && state.settings.shopName);
     const note = $('shop-note');
-    if (note) note.hidden = !!(state.settings && state.settings.shopName) || shopChipDismissed();
+    if (note) note.hidden = !needShop;
+    const dot = $('today-dot');
+    if (dot) dot.hidden = !needShop;
   }
 
   /* ================================================================ *
@@ -1632,7 +1744,7 @@
     const st = state.settings || {};
     const inv = el('div', 'invoice');
     const head = el('div', 'inv-head');
-    head.appendChild(el('div', 'inv-shop', st.shopName || 'DawaBol'));
+    head.appendChild(el('div', 'inv-shop', st.shopName || 'Pharmi'));
     [st.address, st.phone ? `${t('phone')}: ${st.phone}` : '', st.drugLicenceNo ? `${t('dlNo')}: ${st.drugLicenceNo}` : '',
       st.gstin ? `GSTIN: ${st.gstin}` : ''].filter(Boolean).forEach(x => head.appendChild(el('div', 'inv-line', x)));
     head.appendChild(el('div', 'inv-title', t('taxInvoice')));
@@ -1739,7 +1851,7 @@
   // upi://pay?pa=<upiId>&pn=<shopName>&am=<total>&cu=INR&tn=Bill <no>
   function upiLink(bill) {
     const st = state.settings || {};
-    const q = [['pa', st.upiId], ['pn', st.shopName || 'DawaBol'], ['am', bill.total.toFixed(2)], ['cu', 'INR'], ['tn', `Bill ${bill.billNo}`]]
+    const q = [['pa', st.upiId], ['pn', st.shopName || 'Pharmi'], ['am', bill.total.toFixed(2)], ['cu', 'INR'], ['tn', `Bill ${bill.billNo}`]]
       .map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
     return 'upi://pay?' + q;
   }
@@ -1835,11 +1947,13 @@
   let shownQuestions = 0;
 
   function render() {
+    renderSteps();
     renderBill();
     renderQuestions();
     renderStockIn();
     renderNewItem();
-    // A new question appeared: bring it into view (below the sticky header and "You said").
+    renderPeople();
+    // A new question appeared: bring it into view.
     const box = $('questions');
     if (state.questions.length > shownQuestions && typeof box.scrollIntoView === 'function') {
       const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1849,76 +1963,118 @@
     measureLayout();
   }
 
-  // Tell the CSS how tall the top bar, the pinned "You said" card and the bottom dock really are
-  // (they change with language and text wrapping), so nothing hides behind them.
+  // Tell the CSS how tall the top bar and the bottom dock really are
+  // (they change with language, the caption and the typing line), so nothing hides behind them.
   function measureLayout() {
     const root = document.documentElement;
     if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
     const header = document.querySelector('.topbar');
-    const heard = $('heard').parentElement;
     const dock = document.querySelector('.app-dock');
     if (header && header.offsetHeight) root.style.setProperty('--topbar-h', header.offsetHeight + 'px');
-    if (heard && heard.offsetHeight) root.style.setProperty('--heard-h', heard.offsetHeight + 'px');
     if (dock && dock.offsetHeight) root.style.setProperty('--dock-h', dock.offsetHeight + 'px');
   }
 
-  // Draw every bill line: name, Rx tag, − qty + stepper, unit, price per pack, amount, remove.
+  // Grey line under a bill line's name: "2 strips · ₹34.27/strip"
+  function lineMetaText(line) {
+    const item = line.item;
+    return `${formatQty(line.qty)} ${unitWord(item, line.unit, line.qty)} · ${money(item.price)}/${item.pack || t('pack')}`;
+  }
+
+  // Draw the bill lines. Each line is one clean row (name, grey meta line, ×qty, amount);
+  // tapping it opens − qty +, "+ Dose", the dose summary and "Remove" (one row open at a time).
+  // A cheaper same-salt medicine shows as a small "₹ sasta" pill that opens a one-line Switch card.
   function renderBill() {
     const list = $('bill-lines');
     clear(list);
-    $('bill-empty').hidden = state.lines.length > 0;
+    const has = state.lines.length > 0;
+    $('bill-empty').hidden = has;
+    $('bill-foot').hidden = !has;
+    const keys = new Set(state.lines.map(l => l.key));
+    if (!keys.has(expandedKey)) expandedKey = null;
+    if (!keys.has(cheaperKey)) cheaperKey = null;
 
     state.lines.forEach(line => {
       const item = line.item;
       const name = displayName(item);
       const short = packsNeeded(line) > item.stock;                 // not enough in stock for this line
-      const li = el('li', short ? 'bill-line bill-row line-out' : 'bill-line bill-row');
+      const open = expandedKey === line.key;
+      const sub = line.subs && line.subs[0];
+      const li = el('li', 'bill-line bill-row' + (short ? ' line-out' : '') + (open ? ' expanded' : '') + (sub ? ' has-pill' : ''));
+      li.dataset.key = String(line.key);
 
-      const top = el('div', 'line-top');
+      // The row itself is one button that opens / closes the details.
+      const main = el('button', 'line-main');
+      main.type = 'button';
+      main.setAttribute('aria-expanded', String(open));
+      main.setAttribute('aria-controls', 'line-more-' + line.key);
+      const top = el('span', 'line-top');
       top.appendChild(el('span', 'line-name', name));
       if (item.rx === true) {
         const rx = el('span', 'rx-tag', 'Rx');
         rx.title = t('rxNeeded');
         top.appendChild(rx);
       }
+      main.appendChild(top);
+      main.appendChild(el('span', 'line-qty', '×' + formatQty(line.qty)));
+      main.appendChild(el('span', 'line-amount', money(lineAmount(line))));
+      main.appendChild(el('span', 'line-meta', lineMetaText(line)));
+      main.addEventListener('click', () => {
+        expandedKey = open ? null : line.key;
+        if (doseEditKey !== null && doseEditKey !== expandedKey) doseEditKey = null;
+        render();
+      });
+      li.appendChild(main);
 
-      // Small meta line under the name: "strip  ₹34.27 / strip"
-      const meta = el('div', 'line-sub');
-      meta.appendChild(el('span', 'unit-label', line.unit === 'tab' ? t('tablet') : (item.pack || t('pack'))));
-      meta.appendChild(el('span', 'unit-price', `${money(item.price)} / ${item.pack || t('pack')}`));
-      const stepper = el('div', 'stepper');
-      const minus = button('step-btn', '−', () => { setQty(line, line.qty - 1); return finishReply(); });
-      minus.setAttribute('aria-label', t('decrease', { name }));
-      const plus = button('step-btn', '+', () => { setQty(line, line.qty + 1); return finishReply(); });
-      plus.setAttribute('aria-label', t('increase', { name }));
-      stepper.appendChild(minus);
-      stepper.appendChild(el('span', 'qty-val', formatQty(line.qty)));
-      stepper.appendChild(plus);
+      // "₹ sasta" pill on the row
+      if (sub) {
+        const pill = el('button', 'sasta-pill', t('sastaPill'));
+        pill.type = 'button';
+        pill.setAttribute('aria-expanded', String(cheaperKey === line.key));
+        pill.setAttribute('aria-label', `${t('sastaPill')}: ${name}`);
+        pill.addEventListener('click', () => { cheaperKey = cheaperKey === line.key ? null : line.key; render(); });
+        li.appendChild(pill);
+      }
 
-      const remove = button('line-remove', '×', () => { removeLine(line.key); return finishReply(); });
-      remove.setAttribute('aria-label', t('removeItem', { name }));
-
-      li.appendChild(top);
-      li.appendChild(stepper);
-      li.appendChild(el('span', 'line-amount', money(lineAmount(line))));
-      // The dosage (or the small "+ Dose" button) sits on the meta line, so a row stays two lines tall.
-      meta.appendChild(dosageRow(line));
-      li.appendChild(meta);
-      li.appendChild(remove);
-      if (doseEditKey === line.key) li.appendChild(doseEditor(line));
       if (short) {
         li.appendChild(el('div', 'line-stock-note',
           item.stock > 0 ? t('onlyLeft', { n: formatQty(item.stock), unit: unitWord(item, 'pack', item.stock) }) : t('outOfStock')));
       }
 
-      // "Same salt, ₹12 sasta: Paracip 650" + Badlein
-      const sub = line.subs && line.subs[0];
-      if (sub) {
+      // "Alice 650mg Tablet — ₹1.95/tablet cheaper  [Switch]"
+      if (sub && cheaperKey === line.key) {
         const chip = el('div', 'cheaper-chip');
         chip.appendChild(el('span', 'cheaper-text',
-          t(sub.per === 'pack' ? 'cheaperChip' : 'cheaperChipUnit', { saves: money(sub.saves), name: displayName(sub) })));
-        chip.appendChild(button('chip-btn', t('switchBtn'), () => swapToCheaper(line)));
+          t(sub.per === 'pack' ? 'cheaperLine' : 'cheaperLineUnit', { saves: money(sub.saves), name: displayName(sub) })));
+        chip.appendChild(button('chip-btn', t('switchBtn'), () => { cheaperKey = null; return swapToCheaper(line); }));
         li.appendChild(chip);
+      }
+
+      // Opened row: − qty +, + Dose, Remove; then the dose summary and the dose editor.
+      if (open) {
+        const more = el('div', 'line-more');
+        more.id = 'line-more-' + line.key;
+        const actions = el('div', 'line-actions');
+        const stepper = el('div', 'stepper');
+        const minus = button('step-btn', '−', () => { setQty(line, line.qty - 1); return finishReply(); });
+        minus.setAttribute('aria-label', t('decrease', { name }));
+        const plus = button('step-btn', '+', () => { setQty(line, line.qty + 1); return finishReply(); });
+        plus.setAttribute('aria-label', t('increase', { name }));
+        stepper.appendChild(minus);
+        stepper.appendChild(el('span', 'qty-val', formatQty(line.qty)));
+        stepper.appendChild(plus);
+        actions.appendChild(stepper);
+        const dose = button('dose-edit', line.dosage ? t('editDose') : t('addDose'), () => { openDoseEditor(line); });
+        dose.setAttribute('aria-label', `${line.dosage ? t('editDose') : t('addDose')}: ${name}`);
+        dose.setAttribute('aria-expanded', String(doseEditKey === line.key));
+        actions.appendChild(dose);
+        const remove = button('line-remove', t('removeBtn'), () => { removeLine(line.key); return finishReply(); });
+        remove.setAttribute('aria-label', t('removeItem', { name }));
+        actions.appendChild(remove);
+        more.appendChild(actions);
+        const doseRow = dosageRow(line);
+        if (doseRow) more.appendChild(doseRow);
+        if (doseEditKey === line.key) more.appendChild(doseEditor(line));
+        li.appendChild(more);
       }
       list.appendChild(li);
     });
@@ -1928,17 +2084,29 @@
     renderWarnings();
   }
 
-  // Orange banner above the total when one ingredient is in two or more medicines.
+  // Double-dose warning: one compact line above the total; tap it for the details.
   function renderWarnings() {
-    let banner = $('dose-warning');
-    if (!banner) {
-      banner = el('div', 'dose-warning');
-      banner.id = 'dose-warning';
-      billCard().insertBefore(banner, $('bill-foot'));
+    const box = $('dose-warning');
+    if (!box) return;
+    clear(box);
+    const show = state.warnings.length > 0 && state.lines.length > 0;
+    box.hidden = !show;
+    if (!show) { warnOpen = false; return; }
+    const head = el('button', 'warn-line');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', String(warnOpen));
+    head.appendChild(svgIcon(WARN_ICON, 'warn-icon'));
+    const salts = [...new Set(state.warnings.map(w => titleCase(w.ingredient)))];
+    head.appendChild(el('span', 'warn-text', t('doseWarnShort', { salt: salts.join(', ') })));
+    head.appendChild(svgIcon(CHEVRON_DOWN, 'warn-chev'));
+    head.addEventListener('click', () => { warnOpen = !warnOpen; renderWarnings(); });
+    box.appendChild(head);
+    box.classList.toggle('open', warnOpen);
+    if (warnOpen) {
+      const details = el('div', 'warn-details');
+      state.warnings.forEach(w => details.appendChild(el('p', '', warningText(w))));
+      box.appendChild(details);
     }
-    clear(banner);
-    banner.hidden = !state.warnings.length || !state.lines.length;
-    state.warnings.forEach(w => banner.appendChild(el('p', '', warningText(w))));
   }
 
   // Draw the pending questions as big tappable buttons.
@@ -2021,7 +2189,7 @@
     if (window.speechSynthesis) window.speechSynthesis.cancel();   // never talk over the chemist
 
     const rec = new SpeechRec();
-    rec.lang = $('speech-lang').value || 'hi-IN';
+    rec.lang = UI.getSpeechLang ? UI.getSpeechLang() : ($('speech-lang').value || 'hi-IN');
     rec.interimResults = true;
     rec.continuous = true;          // keep listening through short pauses while the button is held
     rec.maxAlternatives = 1;
@@ -2051,8 +2219,9 @@
       state.listening = false;
       state.recognition = null;
       setMicUI(false);
+      showCaption();                // start the 6 s fade now that the mic is released
       if (errorCode === 'no-speech') return say(t('noSpeech'));
-      if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed') return UI.showToast(t('micDenied'), 'error');
+      if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed') { $('mic-blocked').hidden = false; return; }
       if (errorCode && errorCode !== 'aborted') return UI.showToast(t('micError', { code: errorCode }), 'error');
       const text = (finals.join(' ') + interim).trim();
       if (text) handleText(text);
@@ -2066,6 +2235,7 @@
     }
     state.recognition = rec;
     state.listening = true;
+    $('mic-blocked').hidden = true;     // permission may have been given since
     setMicUI(true);
   }
 
@@ -2083,6 +2253,8 @@
       mic.hidden = true;
       $('mic-label').hidden = true;
       $('mic-unsupported').hidden = false;
+      typeSticky = true;            // no mic: the typing line stays open
+      setTyping(true, false);
       return;
     }
     mic.addEventListener('pointerdown', e => {
@@ -2102,6 +2274,86 @@
       if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); stopListening(); }
     });
     mic.addEventListener('blur', stopListening);
+  }
+
+  /* ================================================================ *
+   * First load, sample order, demo shop details
+   * ================================================================ */
+
+  const SAMPLE_ORDER = 'Dolo 650 do patta, Pan-D ek strip, Ajithral ek patta';
+  // "Load demo shop details": only name and address; licence, GSTIN and UPI stay for the shop to fill.
+  const DEMO_SHOP = { shopName: 'Shivam Pharma', address: 'Tohana, Haryana' };
+
+  // Show "Loading medicines…" until /api/health answers; after 10 s show the server-down message + Retry.
+  let bootRun = 0;
+  async function bootCheck() {
+    const run = ++bootRun;
+    const boot = $('boot');
+    if (!boot) return;
+    boot.hidden = false;
+    $('boot-loading').hidden = false;
+    $('boot-error').hidden = true;
+    const until = Date.now() + 10000;
+    while (run === bootRun && Date.now() < until) {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), Math.max(500, until - Date.now())) : null;
+      try {
+        const res = await fetch(API + '/api/health', ctrl ? { signal: ctrl.signal } : undefined);
+        clearTimeout(timer);
+        if (res.ok) {
+          if (run !== bootRun) return;
+          boot.hidden = true;
+          if (state.settings && !state.settings.shopName) loadSettings();   // settings may have failed before the server was up
+          return;
+        }
+      } catch (e) { clearTimeout(timer); }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    if (run !== bootRun) return;
+    $('boot-loading').hidden = true;
+    $('boot-error').hidden = false;
+  }
+
+  /* ================================================================ *
+   * Typing fallback: the keyboard button next to the mic opens a one-line input
+   * ================================================================ */
+
+  let typeSticky = false;     // true when there is no mic: the line never hides
+
+  // Show or hide the typing line above the dock (focus = put the cursor in it).
+  function setTyping(on, focus) {
+    const form = $('type-form');
+    if (!form) return;
+    form.hidden = !(on || typeSticky);
+    const kbd = $('btn-keyboard');
+    if (kbd) kbd.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden && focus !== false) $('type-input').focus();
+    measureLayout();
+  }
+
+  function setupTyping() {
+    const form = $('type-form');
+    const input = $('type-input');
+    // Enter or the Add button (the form submit covers both); the line hides again after adding.
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const text = input.value;
+      input.value = '';
+      handleText(text);
+      setTyping(false);
+      if (!form.hidden) input.focus();
+    });
+    const kbd = $('btn-keyboard');
+    if (kbd) {
+      kbd.addEventListener('pointerdown', e => e.preventDefault());   // keep focus in the input while toggling
+      kbd.addEventListener('click', () => setTyping(form.hidden));
+    }
+    // Tapping Add must not blur the input first (the line would close before the tap lands).
+    $('type-add').addEventListener('pointerdown', e => e.preventDefault());
+    input.addEventListener('blur', () => {
+      setTimeout(() => { if (!form.contains(document.activeElement) && !input.value.trim()) setTyping(false); }, 150);
+    });
+    input.addEventListener('keydown', e => { if (e.key === 'Escape') { input.value = ''; input.blur(); setTyping(false); } });
   }
 
   /* ================================================================ *
@@ -2244,15 +2496,18 @@
    * ================================================================ */
 
   function init() {
-    // Typing box: Enter or the Add button (the form submit covers both).
-    $('type-form').addEventListener('submit', e => {
-      e.preventDefault();
-      const input = $('type-input');
-      const text = input.value;
-      input.value = '';
-      handleText(text);
-    });
+    setupTyping();
 
+    $('btn-next').addEventListener('click', () => enqueue(goCheckout));
+    // "Try a sample order": a real order through the normal path (lines, a question, the spoken reply).
+    $('btn-sample').addEventListener('click', () => handleText(SAMPLE_ORDER));
+    $('btn-type-instead').addEventListener('click', () => setTyping(true));
+    $('btn-retry').addEventListener('click', () => bootCheck());
+    $('btn-demo-shop').addEventListener('click', () => {
+      Object.keys(DEMO_SHOP).forEach(k => { const input = $('set-' + k); if (input) input.value = DEMO_SHOP[k]; });
+      UI.showToast(t('demoShopDone'), 'ok');
+    });
+    $('btn-back').addEventListener('click', () => goBill());
     $('btn-confirm').addEventListener('click', () => enqueue(confirmBill));
     $('btn-cancel').addEventListener('click', () => enqueue(() => { resetBill(); say('', true); }));
     $('btn-new').addEventListener('click', () => enqueue(() => { resetBill(); say('', true); showHeard(''); }));
@@ -2278,7 +2533,7 @@
     $('btn-csv-cancel').addEventListener('click', () => { csvRows = []; renderCsvPreview(); $('csv-input').value = ''; });
 
     // Load tab data when a tab is opened.
-    document.addEventListener('dawa:view', e => {
+    document.addEventListener('pharmi:view', e => {
       const view = e.detail && e.detail.view;
       if (view === 'stock' && stockDirty) loadStock();
       if (view === 'today') loadToday();
@@ -2286,17 +2541,17 @@
     });
 
     // Redraw labels and questions in the new language.
-    document.addEventListener('dawa:lang', () => {
+    document.addEventListener('pharmi:lang', () => {
       render();
       setMicUI(state.listening);
       disarmReset();
     });
 
+    bootCheck();
     setupMic();
+    buildMoneyControls();          // Checkout: payment, Customer / Doctor / Discount rows, tax details
     render();
     loadSaltNames();
-    buildCustomerRow();
-    buildMoneyControls();
     loadSettings();
     const print = $('btn-print');
     if (print) print.addEventListener('click', () => enqueue(printBill));
@@ -2308,12 +2563,12 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureLayout);
     if (typeof ResizeObserver === 'function') {
       const ro = new ResizeObserver(measureLayout);
-      [document.querySelector('.topbar'), $('heard').parentElement, document.querySelector('.app-dock')]
+      [document.querySelector('.topbar'), document.querySelector('.app-dock')]
         .forEach(node => { if (node) ro.observe(node); });
     }
   }
 
-  window.DawaApp = { handleText, getBill };
+  window.PharmiApp = { handleText, getBill };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
