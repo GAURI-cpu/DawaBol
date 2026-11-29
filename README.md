@@ -115,11 +115,11 @@ Where the data is (in `DB_DIR`):
 
 ```
 accounts.json                    shops, logins (scrypt salt + hash, never the password), sessions (sha256 of the token)
-shops/<shopId>/db.json           one shop's stock, bills, purchases, sheets, alerts lists, aliases, settings
+shops/<shopId>/db.json           one shop's own items (changed stock), bills, purchases, sheets, alerts lists, aliases, settings
 shops/<shopId>/backups/          that shop's daily backups (last 7)
 ```
 
-The medicine catalogue (`data/catalogue.json.gz`) is shared and only read. Every `/api` route except `/api/health` and `/api/auth/*` needs a signed-in shop and only ever sees that shop's data. Five wrong passwords for one username or from one address within 10 minutes lock sign-in there for 10 minutes. Each open shop keeps its own copy of the stock in memory (about 0.5 GB with the full catalogue); `PHARMI_MAX_OPEN_SHOPS` (default 2) limits how many stay loaded, and the least recently used one is saved and unloaded.
+The medicine catalogue (`data/catalogue.json.gz`) is shared and only read. Every `/api` route except `/api/health` and `/api/auth/*` needs a signed-in shop and only ever sees that shop's data. Five wrong passwords for one username or from one address within 10 minutes lock sign-in there for 10 minutes. The catalogue and its search index are loaded once and shared by every shop; a shop keeps only its own items (what it has sold, stocked or edited, and medicines it added), so a new account is ready in well under a second and its `db.json` starts at a few KB. Older shop files that held a full copy of the list are trimmed to the shop's own items when they load. `PHARMI_MAX_OPEN_SHOPS` (default 20) limits how many shops stay in memory; the least recently used one is saved and unloaded.
 
 > **Free hosting:** many free hosts (Render, Railway free tiers and similar) wipe the disk on every restart or redeploy. Accounts and shop data are then lost (the demo shop is created again by itself). Use a persistent disk or volume (`DB_DIR`) for real shops, and **Settings › Export all data** now and then.
 

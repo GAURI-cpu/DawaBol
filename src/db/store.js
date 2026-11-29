@@ -19,7 +19,7 @@ const zlib = require('zlib');
 const { AsyncLocalStorage } = require('async_hooks');
 const { pipeline } = require('stream/promises');
 const { DB_DIR, BACKUPS_KEPT } = require('../config');
-const { normaliseItem, loadSource } = require('../services/catalogue');
+const { normaliseItem, sharedCatalogue, isShared, ownCopy } = require('../services/catalogue');
 
 const SCHEMA_VERSION = 2;
 
@@ -79,8 +79,9 @@ const MIGRATIONS = [
 ];
 
 // Bring any loaded db up to SCHEMA_VERSION. Returns the list of versions applied.
+// (A shop's own-items file, stockMode "overlay", may have no stock of its own yet.)
 function migrate(db) {
-  if (!db || typeof db !== 'object' || !Array.isArray(db.stock) || !db.stock.length) throw new Error('no stock in db.json');
+  if (!db || typeof db !== 'object' || !Array.isArray(db.stock) || (!db.stock.length && db.stockMode !== 'overlay')) throw new Error('no stock in db.json');
   const from = Number(db.schemaVersion) || 0;
   if (from > SCHEMA_VERSION) throw new Error(`db.json is schema ${from}, newer than this Pharmi (${SCHEMA_VERSION})`);
   const applied = [];
@@ -93,11 +94,64 @@ function migrate(db) {
 
 /* ---------------- Load ---------------- */
 
-// A fresh database from the medicine source files.
+/* ---------------- Stock: the shared catalogue + the shop's own items ---------------- */
+
+// db.catalogue (not saved): the shared catalogue this db's stock points into.
+function attachCatalogue(db, cat) {
+  Object.defineProperty(db, 'catalogue', { value: cat, enumerable: false, writable: true, configurable: true });
+  return db;
+}
+
+// A shop's stock from its own items: the shared catalogue with the shop's copies in place, its own new medicines
+// at the end. overlay false (an old full-copy db.json, or a full import): an item equal to the catalogue's
+// is dropped in favour of the shared one, so only real changes stay the shop's own.
+function withCatalogue(db, overlay) {
+  const cat = sharedCatalogue();
+  const stock = cat.items.slice();
+  const extra = [];
+  for (const x of db.stock) {
+    const i = cat.pos.get(String(x.id));
+    if (i === undefined) extra.push(x);
+    else if (overlay || JSON.stringify(x) !== JSON.stringify(cat.items[i])) stock[i] = x;
+  }
+  db.stock = extra.length ? stock.concat(extra) : stock;
+  db.stockMode = 'overlay';
+  return attachCatalogue(db, cat);
+}
+
+// The items a shop's db.json keeps: its copies that differ from the shared catalogue, and its own medicines.
+function ownItems(db) {
+  const cat = db.catalogue;
+  if (!cat) return db.stock;
+  const out = [];
+  const n = cat.items.length;
+  for (let i = 0; i < db.stock.length; i++) {
+    const x = db.stock[i];
+    if (i >= n) { out.push(x); continue; }
+    if (x === cat.items[i] || isShared(x)) continue;
+    if (JSON.stringify(x) !== JSON.stringify(cat.items[i])) out.push(x);
+  }
+  return out;
+}
+
+// What db.json holds: everything, with the stock as the shop's own items only (a few KB for a new shop).
+function serialize(db) {
+  return JSON.stringify(db.catalogue ? { ...db, stockMode: 'overlay', stock: ownItems(db) } : db);
+}
+
+// The item at position i of the current shop's stock, as the shop's own changeable copy.
+function ownAt(i) {
+  const stock = current().db.stock;
+  const x = stock[i];
+  if (x && isShared(x)) stock[i] = ownCopy(x);
+  return stock[i];
+}
+
+// A fresh database: the shared catalogue (no copy), no sales. Instant.
 function freshDb() {
-  const { source, stock } = loadSource();
-  return { schemaVersion: SCHEMA_VERSION, source, stock, bills: [], aliases: {}, purchases: [],
-    settings: { ...DEFAULT_SETTINGS }, sheets: [], reorder: [], priceChanges: [] };
+  const cat = sharedCatalogue();
+  return attachCatalogue({ schemaVersion: SCHEMA_VERSION, source: cat.source, stockMode: 'overlay', stock: cat.items.slice(), bills: [],
+    aliases: {}, purchases: [], settings: { ...DEFAULT_SETTINGS }, sheets: [], reorder: [], priceChanges: [] }, cat);
 }
 
 // A shop's db.json, migrated; null when there is none. An unreadable file is kept aside for inspection.
@@ -107,7 +161,11 @@ function loadSaved(shop) {
     const db = JSON.parse(fs.readFileSync(shop.dbPath, 'utf8'));
     const applied = migrate(db);
     if (applied.length) console.log(`[db] upgraded ${shop.dbPath} to schema ${SCHEMA_VERSION} (steps ${applied.join(', ')})`);
-    return { db, migrated: applied.length > 0 };
+    // An older db.json holds a full copy of the medicine list: keep only what differs (saved that way from now on).
+    const full = db.stockMode !== 'overlay';
+    withCatalogue(db, !full);
+    if (full) console.log(`[db] ${shop.dbPath}: ${ownItems(db).length} items of the shop's own, the rest from the shared catalogue`);
+    return { db, migrated: applied.length > 0 || full };
   } catch (err) {
     const bad = shop.dbPath + '.corrupt-' + Date.now();
     console.warn(`[db] ${shop.dbPath} unreadable (${err.message}); moved to ${path.basename(bad)}, rebuilding`);
@@ -153,7 +211,7 @@ function writeDb(shop) {
   shop.writeChain = shop.writeChain.then(async () => {
     if (!db) return;
     await fs.promises.mkdir(shop.dir, { recursive: true });
-    await fs.promises.writeFile(tmp, JSON.stringify(db));
+    await fs.promises.writeFile(tmp, serialize(db));
     try {
       await fs.promises.rename(tmp, shop.dbPath);
     } catch {
@@ -242,5 +300,5 @@ function startBackups(openShops) {
   setInterval(each, 60 * 60 * 1000).unref();
 }
 
-module.exports = { store, SCHEMA_VERSION, DEFAULT_SETTINGS, MIGRATIONS, migrate, freshDb, open, unload, saveNow, scheduleSave, flush,
+module.exports = { store, SCHEMA_VERSION, DEFAULT_SETTINGS, MIGRATIONS, migrate, freshDb, withCatalogue, ownItems, ownAt, open, unload, saveNow, scheduleSave, flush,
   backupDaily, backupNow, listBackups, startBackups, createShop, withShop, legacy };

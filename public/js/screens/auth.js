@@ -19,6 +19,7 @@ import { micCtl } from '../voice/mic.js';
 let config = null;            // { demo: { username, password } | null, claimable, claimShopName }
 let waiters = [];             // resolve functions of requireSignIn()
 let refreshData = () => {};
+const AUTH_WAIT = 20000;      // sign-in / sign-up may take up to 20 s on a slow server
 
 export async function loadMe() {
   const res = await api('/api/auth/me');
@@ -133,7 +134,7 @@ function drawSignIn(card, cfg, err) {
     busy(go, async () => {
       const username = $('auth-username').value.trim(), password = $('auth-password').value;
       if (!username || !password) return showError(t('authNeedBoth'));
-      const res = await api('/api/auth/signin', { method: 'POST', body: { username, password, remember: $('auth-remember').checked } });
+      const res = await api('/api/auth/signin', { method: 'POST', body: { username, password, remember: $('auth-remember').checked }, timeout: AUTH_WAIT });
       if (res.status === 200) return signedIn(res.data);
       showError(res.data.error || t('error'));
       $('auth-password').select();
@@ -144,7 +145,7 @@ function drawSignIn(card, cfg, err) {
     const demo = el('div', 'auth-demo');
     const tryBtn = Button({ label: t('authTryDemo'), variant: 'secondary', block: true, id: 'btn-auth-demo', direct: true });
     tryBtn.addEventListener('click', () => busy(tryBtn, async () => {
-      const res = await api('/api/auth/demo', { method: 'POST', body: { remember: $('auth-remember').checked } });
+      const res = await api('/api/auth/demo', { method: 'POST', body: { remember: $('auth-remember').checked }, timeout: AUTH_WAIT });
       if (res.status === 200) return signedIn(res.data);
       showError(res.data.error || t('error'));
     }));
@@ -181,8 +182,13 @@ function drawSignUp(card, cfg, err) {
       const claiming = !!(claim && claim.querySelector('input').checked);
       const body = { shopName: $('auth-shop').value.trim(), username: $('auth-new-username').value.trim(), password, remember: true,
         claimExisting: claiming, setupCode: claiming ? $('auth-setup-code').value.trim() : undefined };
-      const res = await api('/api/auth/signup', { method: 'POST', body });
+      const res = await api('/api/auth/signup', { method: 'POST', body, timeout: AUTH_WAIT });
       if (res.status === 201) { config = null; return signedIn(res.data); }
+      // No answer in time: the account may have been made anyway. Sign in with the same details before giving up.
+      if (res.status === 0) {
+        const again = await api('/api/auth/signin', { method: 'POST', body: { username: body.username, password, remember: true }, timeout: AUTH_WAIT });
+        if (again.status === 200) { config = null; return signedIn(again.data); }
+      }
       showError(res.data.error || t('error'));
     });
   });

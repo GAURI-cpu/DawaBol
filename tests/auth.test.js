@@ -64,7 +64,9 @@ async function startProcess(env) {
   child.stderr.on('data', d => { out += d; });
   const base = `http://localhost:${port}`;
   for (let i = 0; i < 150; i++) { try { if ((await fetch(base + '/api/health')).ok) break; } catch { /* starting */ } await new Promise(r => setTimeout(r, 100)); }
-  return { base, out: () => out, stop: () => new Promise(r => { child.on('exit', r); child.kill(); }) };
+  let exited = null;
+  const stop = () => exited || (exited = new Promise(r => { if (child.exitCode !== null) return r(); child.on('exit', r); child.kill(); }));
+  return { base, out: () => out, stop };
 }
 
 (async () => {
@@ -305,6 +307,11 @@ async function startProcess(env) {
       const c = client(p2.base);
       eq((await c.call('POST', '/api/auth/signin', { username: 'shivam', password: 'shivam123' })).status, 200, 'signs in after a restart');
       eq((await c.call('GET', '/api/stock/M001')).data.stock, 7, 'data kept');
+      const id = (await c.call('GET', '/api/auth/me')).data.shopId;
+      await c.call('PUT', '/api/settings', { phone: '9999999999' });     // a save: written in the compact form
+      await p2.stop();
+      const saved = JSON.parse(fs.readFileSync(path.join(dir, 'shops', id, 'db.json'), 'utf8'));
+      eq([saved.stockMode, saved.stock.map(x => [x.id, x.stock])], ['overlay', [['M001', 7]]], 'the old full copy now keeps only the changed item');
     } finally { await p2.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
   });
 

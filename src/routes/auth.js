@@ -71,7 +71,7 @@ function register(r) {
     const ip = clientIp(req);
     if (!body.claimExisting) checkSignupRate(ip);
     const { shop, created } = await accounts.signUp(body);
-    if (created) { recentSignups(ip).push(accounts.clock.now()); await shops.createShopData(shop); }
+    if (created) { recentSignups(ip).push(accounts.clock.now()); shops.createShopData(shop); }
     console.log(`[auth] ${created ? 'new shop' : 'claimed shop'} ${shop.id} "${shop.shopName}"`);
     return signedIn(req, res, 201, accounts.createSession(shop.id, body.remember !== false), shop);
   });

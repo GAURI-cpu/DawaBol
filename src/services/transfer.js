@@ -6,8 +6,7 @@
  * source file (stock.mode "changes"); when the source cannot be compared, the whole stock is included ("full").
  */
 'use strict';
-const { store, SCHEMA_VERSION, migrate, freshDb, saveNow, backupNow } = require('../db/store');
-const { loadSource, normaliseItem } = require('./catalogue');
+const { store, SCHEMA_VERSION, migrate, withCatalogue, ownItems, saveNow, backupNow } = require('../db/store');
 const { buildIndexes } = require('./indexes');
 const { localDateKey } = require('./bills');
 const { csvBuffer } = require('./csv');
@@ -17,14 +16,8 @@ const SHOP_KEYS = ['settings', 'bills', 'purchases', 'aliases', 'sheets', 'reord
 
 function exportAll() {
   const db = store.db;
-  let stock = { mode: 'full', items: db.stock };
-  try {
-    const src = loadSource();
-    if (src.source === db.source) {
-      const base = new Map(src.stock.map(x => [x.id, JSON.stringify(normaliseItem(x))]));
-      stock = { mode: 'changes', items: db.stock.filter(x => base.get(x.id) !== JSON.stringify(x)) };
-    }
-  } catch { /* no source to compare with: export the full stock */ }
+  // The shop's own items (what differs from the shared catalogue); the full stock for a db without the catalogue.
+  const stock = db.catalogue ? { mode: 'changes', items: ownItems(db) } : { mode: 'full', items: db.stock };
   const out = { app: 'pharmi', kind: 'export', schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), source: db.source, stock };
   SHOP_KEYS.forEach(k => { out[k] = db[k]; });
   return out;
@@ -38,24 +31,15 @@ async function importAll(data) {
   }
   if (!['changes', 'full'].includes(data.stock.mode)) throw bad('unknown stock mode in the export');
   let db;
-  if (data.stock.mode === 'full') {
-    if (!data.stock.items.length) throw bad('the export has no stock');
-    db = { source: data.source || 'import', stock: data.stock.items };
-  } else {
-    const fresh = freshDb();
-    const at = new Map(fresh.stock.map((x, i) => [x.id, i]));
-    data.stock.items.forEach(x => {
-      if (!x || x.id === undefined) return;
-      const i = at.get(String(x.id));
-      if (i === undefined) fresh.stock.push(x); else fresh.stock[i] = x;
-    });
-    db = { source: fresh.source, stock: fresh.stock };
-  }
+  const full = data.stock.mode === 'full';
+  if (full && !data.stock.items.length) throw bad('the export has no stock');
+  // Changes: the shop's own items on top of the shared catalogue. Full: items equal to the catalogue's are shared.
+  db = { source: data.source || 'import', stock: data.stock.items.filter(x => x && x.id !== undefined), stockMode: full ? undefined : 'overlay' };
   SHOP_KEYS.forEach(k => { if (data[k] !== undefined) db[k] = data[k]; });
   if (Number(data.schemaVersion) > SCHEMA_VERSION) throw bad(`this export is from a newer Pharmi (schema ${data.schemaVersion})`);
   // An imported file always goes through every migration (they only fill in what is missing).
   db.schemaVersion = 0;
-  try { migrate(db); } catch (err) { throw bad('the export cannot be read: ' + err.message); }
+  try { migrate(db); withCatalogue(db, !full); } catch (err) { throw bad('the export cannot be read: ' + err.message); }
   await backupNow('before-import');
   store.db = db;
   buildIndexes();

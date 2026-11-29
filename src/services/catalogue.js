@@ -88,4 +88,25 @@ function loadSource() {
     'data/catalogue.json or data/stock.demo.json (see tools/).');
 }
 
-module.exports = { FORMS, normaliseItem, catalogueToStock, loadSource };
+/* ---------------- The shared catalogue ---------------- */
+
+// One read-only copy of the medicine list for every shop, loaded once: { source, items (frozen), pos: id -> position, ix }.
+// A shop's db.stock starts as a list of pointers to these items; an item the shop changes becomes its own copy
+// (ownCopy), so no shop can change another's. ix: the shared search indexes (services/matching.js, salt.js).
+let shared = null;
+function deepFreeze(item) {
+  if (Array.isArray(item.batches)) { item.batches.forEach(Object.freeze); Object.freeze(item.batches); }
+  return Object.freeze(item);
+}
+function sharedCatalogue() {
+  if (shared) return shared;
+  const { source, stock } = loadSource();
+  stock.forEach(deepFreeze);
+  shared = { source, items: stock, pos: new Map(stock.map((x, i) => [x.id, i])), ix: {} };
+  return shared;
+}
+const isShared = item => Object.isFrozen(item);
+// A changeable copy of a shared item (its batches too).
+const ownCopy = item => JSON.parse(JSON.stringify(item));
+
+module.exports = { FORMS, normaliseItem, catalogueToStock, loadSource, sharedCatalogue, isShared, ownCopy };

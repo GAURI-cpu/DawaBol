@@ -74,24 +74,28 @@ function saltKey(itemOrSalt) {
 
 /* ---------------- The salt index ---------------- */
 
-// Per shop (store.shop.ix.salt): saltOf: stock position -> { key, parts } · bySaltKey: saltKey -> [positions]
-// byIngredient: ingredient name -> [positions] · saltNames: every distinct ingredient name (sorted) · saltPhon: phon() of each
+// Two layers, like the name index (services/matching.js): the shared catalogue's salt index (built once) and the
+// shop's own added medicines. store.shop.ix.salt = { base, baseLen, ext, saltNames, saltPhon }
+//   saltOf: position -> { key, parts } · bySaltKey: saltKey -> [positions] · byIngredient: ingredient -> [positions]
+//   saltNames: every distinct ingredient name (sorted) · saltPhon: phon() of each, for fuzzy lookups
+function newSaltIndex(small) { return { saltOf: small ? new Map() : [], bySaltKey: new Map(), byIngredient: new Map() }; }
 function saltIx() {
-  const shop = store.shop;
-  if (!shop.ix.salt) shop.ix.salt = { saltOf: [], bySaltKey: new Map(), byIngredient: new Map(), saltNames: [], saltPhon: [] };
-  return shop.ix.salt;
+  if (!store.shop.ix.salt) buildSaltIndex();
+  return store.shop.ix.salt;
 }
+const infoAt = (ix, i) => (i < ix.baseLen ? ix.base.saltOf[i] : ix.ext.saltOf.get(i));
+const both = (ix, map, key) => { const a = ix.base[map].get(key), b = ix.ext[map].get(key); return a && b ? a.concat(b) : a || b || []; };
+const hasIngredient = (ix, name) => ix.base.byIngredient.has(name) || ix.ext.byIngredient.has(name);
 
-// Add one item to the salt maps. Returns true if it brought a new ingredient name.
-function saltIndexItem(item, i, cache) {
-  const ix = saltIx();
+// Add one item to one layer's salt maps. Returns true if it brought a new ingredient name.
+function saltIndexItem(ix, item, i, cache) {
   let info = cache && cache.get(item.salt);
   if (!info) {
     const parts = parseSalt(item.salt);
     info = { parts, key: parts.map(p => p.name + ':' + p.amount).sort().join('+') };
     if (cache) cache.set(item.salt, info);
   }
-  ix.saltOf[i] = info;
+  if (ix.saltOf instanceof Map) ix.saltOf.set(i, info); else ix.saltOf[i] = info;
   if (!info.key) return false;
   if (!ix.bySaltKey.has(info.key)) ix.bySaltKey.set(info.key, []);
   ix.bySaltKey.get(info.key).push(i);
@@ -103,37 +107,52 @@ function saltIndexItem(item, i, cache) {
   return added;
 }
 
-function buildSaltIndex() {
-  const ix = saltIx();
-  const stock = store.db.stock;
+function buildBase(items) {
   const t0 = Date.now();
+  const ix = newSaltIndex(false);
   const cache = new Map();   // ~11k distinct salt strings for ~2 lakh items: parse each once
-  ix.saltOf = new Array(stock.length);
-  ix.bySaltKey = new Map();
-  ix.byIngredient = new Map();
-  stock.forEach((item, i) => saltIndexItem(item, i, cache));
+  items.forEach((item, i) => saltIndexItem(ix, item, i, cache));
   ix.saltNames = [...ix.byIngredient.keys()].sort();
   ix.saltPhon = ix.saltNames.map(phon);
   console.log(`[salt] ${ix.bySaltKey.size} salt combinations, ${ix.saltNames.length} ingredients, built in ${Date.now() - t0} ms`);
+  return ix;
+}
+function catalogueSaltIndex(cat) {
+  if (!cat.ix.salt) cat.ix.salt = buildBase(cat.items);
+  return cat.ix.salt;
+}
+
+function refreshNames(ix) {
+  if (!ix.ext.byIngredient.size) { ix.saltNames = ix.base.saltNames; ix.saltPhon = ix.base.saltPhon; return; }
+  ix.saltNames = [...new Set([...ix.base.byIngredient.keys(), ...ix.ext.byIngredient.keys()])].sort();
+  ix.saltPhon = ix.saltNames.map(phon);
+}
+
+// The current shop's salt index: the shared catalogue's (no work) + its own added medicines.
+function buildSaltIndex() {
+  const db = store.db, cat = db.catalogue;
+  const base = cat ? catalogueSaltIndex(cat) : buildBase(db.stock);
+  const baseLen = cat ? cat.items.length : db.stock.length;
+  const ix = { base, baseLen, ext: newSaltIndex(true) };
+  for (let i = baseLen; i < db.stock.length; i++) saltIndexItem(ix.ext, db.stock[i], i, null);
+  refreshNames(ix);
+  store.shop.ix.salt = ix;
 }
 
 // A new item at the end of db.stock.
 function addToSaltIndex(item) {
   const ix = saltIx();
-  if (saltIndexItem(item, store.db.stock.length - 1, null)) {   // a brand-new ingredient name
-    ix.saltNames = [...ix.byIngredient.keys()].sort();
-    ix.saltPhon = ix.saltNames.map(phon);
-  }
+  if (saltIndexItem(ix.ext, item, store.db.stock.length - 1, null)) refreshNames(ix);   // a brand-new ingredient name
 }
 
 const getSaltNames = () => saltIx().saltNames;
-const saltInfoOf = id => saltIx().saltOf[indexOf(id)] || null;
+const saltInfoOf = id => { const i = indexOf(id); return i === undefined ? null : infoAt(saltIx(), i) || null; };
 
 // The ingredient the shopkeeper meant: exact name, else the closest-sounding one (score >= 0.75).
 function resolveIngredient(q) {
   const ix = saltIx();
   const exact = canonicalSalt(q);
-  if (ix.byIngredient.has(exact)) return exact;
+  if (hasIngredient(ix, exact)) return exact;
   const p = phon(exact);
   let best = null, bestScore = 0.75;
   ix.saltPhon.forEach((sp, i) => {
@@ -152,15 +171,15 @@ function saltSearch(q, strength, makerValue, limit) {
   const ingredient = resolveIngredient(q);
   if (!ingredient) return { ingredient: null, strength, total: 0, plainTotal: 0, items: [] };
   const doseOk = amount => !strength || amount === strength + 'mg' || amount.startsWith(strength + 'mg/');
-  const found = (ix.byIngredient.get(ingredient) || []).filter(i =>
-    ix.saltOf[i].parts.some(part => part.name === ingredient && doseOk(part.amount)) &&
+  const found = both(ix, 'byIngredient', ingredient).filter(i =>
+    infoAt(ix, i).parts.some(part => part.name === ingredient && doseOk(part.amount)) &&
     (!maker || makerOf(stock[i]).startsWith(maker)));
   found.sort((a, b) =>
     (stock[b].stock > 0) - (stock[a].stock > 0) ||
-    (ix.saltOf[a].parts.length === 1 ? 0 : 1) - (ix.saltOf[b].parts.length === 1 ? 0 : 1) ||
+    (infoAt(ix, a).parts.length === 1 ? 0 : 1) - (infoAt(ix, b).parts.length === 1 ? 0 : 1) ||
     stock[a].price - stock[b].price);
-  const items = found.slice(0, limit).map(i => ({ ...stock[i], saltKey: ix.saltOf[i].key }));
-  const plainTotal = found.filter(i => ix.saltOf[i].parts.length === 1).length;   // single-ingredient only
+  const items = found.slice(0, limit).map(i => ({ ...stock[i], saltKey: infoAt(ix, i).key }));
+  const plainTotal = found.filter(i => infoAt(ix, i).parts.length === 1).length;   // single-ingredient only
   return { ingredient, strength, total: found.length, plainTotal, items };
 }
 
@@ -170,9 +189,9 @@ function substitutesFor(id, limit) {
   const stock = store.db.stock;
   const i = indexOf(id);
   const item = stock[i];
-  const info = ix.saltOf[i];
+  const info = infoAt(ix, i);
   if (!info || !info.key) return [];
-  return (ix.bySaltKey.get(info.key) || [])
+  return both(ix, 'bySaltKey', info.key)
     .filter(j => j !== i && stock[j].stock > 0 && stock[j].form === item.form)
     .map(j => stock[j])
     .sort((a, b) => unitPrice(a) - unitPrice(b))
@@ -189,9 +208,9 @@ function sameSaltInStock(item, limit, now) {
   const ix = saltIx();
   const stock = store.db.stock;
   const i = indexOf(item.id);
-  const info = ix.saltOf[i];
+  const info = infoAt(ix, i);
   if (!info || !info.key) return [];
-  return (ix.bySaltKey.get(info.key) || [])
+  return both(ix, 'bySaltKey', info.key)
     .filter(j => j !== i)
     .map(j => stock[j])
     .map(x => ({ x, sellable: sellableQty(x, now) }))
@@ -217,5 +236,5 @@ function doubleDoses(ids) {
     .map(([ingredient, items]) => ({ ingredient, ids: [...items.keys()], items: [...items.values()] }));
 }
 
-module.exports = { canonicalSalt, parseSalt, saltKey, buildSaltIndex, addToSaltIndex, getSaltNames, saltInfoOf, resolveIngredient,
+module.exports = { catalogueSaltIndex, canonicalSalt, parseSalt, saltKey, buildSaltIndex, addToSaltIndex, getSaltNames, saltInfoOf, resolveIngredient,
   saltSearch, substitutesFor, sameSaltInStock, doubleDoses };

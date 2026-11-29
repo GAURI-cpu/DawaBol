@@ -7,7 +7,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { store } = require('../db/store');
+const { store, ownAt } = require('../db/store');
 const { phon, similarity } = require('./parser');
 
 // Ranking prior: what the shop really sells comes first among similar-sounding names. It only orders
@@ -20,19 +20,25 @@ const TOP_SELLERS = 50;
 // its name score stays between these two, so it is always confirmed, never added silently.
 const PREFIX_MIN = 0.7, PREFIX_MAX = 0.78;
 
-// The index belongs to one shop (each shop has its own stock): it lives on the shop, store.shop.ix.match.
-//   byId: id -> item · indexById: id -> position in db.stock · buckets: see above
-//   searchText: lowercase "name|brand|salt" per item, for GET /api/stock
-//   matchStrength: per item, its strength, else the first dose in its brand ("Moxybless CV 500mg/125mg" -> "500")
-//   variantTokens: per item, short letter words after the first one ("Ebram M" -> ["m"], "Montair LC" -> ["lc"])
-//   commonPrior: per item, true when its brand is a common counter brand
-//   shopCache: items received here / top sellers (see shopSets)
-function matchIx() {
-  const shop = store.shop;
-  if (!shop.ix.match) shop.ix.match = { byId: new Map(), indexById: new Map(), buckets: new Map(), searchText: [], matchStrength: [],
-    variantTokens: [], commonPrior: [], shopCache: { purchases: -1, bills: -1, stocked: new Set(), top: new Set() } };
-  return shop.ix.match;
+// The index has two layers (store.shop.ix.match = { base, baseLen, ext, shopCache }):
+//   base  the shared catalogue's index, built once and used by every shop (positions 0 .. baseLen-1). It holds no
+//         item objects: an item is always read from the shop's own db.stock[position] (its own copy once changed).
+//   ext   the medicines this shop added itself (positions >= baseLen), small.
+// A db without the shared catalogue (tests, tools) gets a base of its own.
+//   indexById: id -> position · buckets: see above · searchText: lowercase "name|brand|salt" (GET /api/stock)
+//   matchStrength: the strength, else the first dose in the brand ("Moxybless CV 500mg/125mg" -> "500")
+//   variantTokens: short letter words after the first one ("Ebram M" -> ["m"], "Montair LC" -> ["lc"])
+//   commonPrior: true when the brand is a common counter brand · shopCache: items received here / top sellers
+function newIndex(small) {
+  const list = () => (small ? new Map() : []);
+  return { indexById: new Map(), buckets: new Map(), searchText: list(), matchStrength: list(), variantTokens: list(), commonPrior: list() };
 }
+function matchIx() {
+  if (!store.shop.ix.match) buildMatchIndex();
+  return store.shop.ix.match;
+}
+// One per-position value from whichever layer holds position i.
+const at = (ix, name, i) => (i < ix.baseLen ? ix.base[name][i] : ix.ext[name].get(i));
 
 // Common counter brands, by their words: "pan d" matches Pan-D, "dolo" matches Dolo / Dolo 650.
 const brandWords = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -79,13 +85,22 @@ function priorOf(i, item) {
   let p = 0;
   if (sets.stocked.has(String(item.id)) && item.stock > 0) p += PRIOR_STOCKED;
   if (sets.top.has(String(item.id))) p += PRIOR_TOP;
-  if (ix.commonPrior[i]) p += PRIOR_COMMON;
+  if (at(ix, 'commonPrior', i)) p += PRIOR_COMMON;
   return Math.round(p * 1000) / 1000;
 }
 
-const getItem = id => matchIx().byId.get(String(id));
-const hasItem = id => matchIx().byId.has(String(id));
-const indexOf = id => matchIx().indexById.get(String(id));
+function indexOf(id) {
+  const ix = matchIx(), k = String(id);
+  const i = ix.base.indexById.get(k);
+  return i !== undefined ? i : ix.ext.indexById.get(k);
+}
+const hasItem = id => indexOf(id) !== undefined;
+// The shop's item for an id. A shared catalogue item becomes the shop's own copy here, so whatever the caller
+// changes (a sale, stock-in, a new MRP) stays in this shop; only copies that differ are saved (db/store.js).
+function getItem(id) {
+  const i = indexOf(id);
+  return i === undefined ? undefined : ownAt(i);
+}
 
 // What people say for a brand. The catalogue's brand field often carries the dose and the form
 // ("Moxybless CV 500mg/125mg", "Clingen Plus Suppository"); nobody says those words, so the
@@ -142,16 +157,15 @@ function shortTokens(text, spoken) {
   return out;
 }
 
-// Put one item (at position i in db.stock) into the id map, the search text and the brand buckets.
-function indexItem(item, i) {
-  const ix = matchIx();
-  ix.byId.set(item.id, item);
+// Put one item (at position i in db.stock) into one index layer: the id map, the search text and the brand buckets.
+const put = (ix, name, i, v) => { if (ix[name] instanceof Map) ix[name].set(i, v); else ix[name][i] = v; };
+function indexItem(ix, item, i) {
   ix.indexById.set(item.id, i);
-  ix.searchText[i] = `${item.name}|${item.brand}|${item.salt}`.toLowerCase();
+  put(ix, 'searchText', i, `${item.name}|${item.brand}|${item.salt}`.toLowerCase());
   const said = spokenBrand(item.brand);
-  ix.matchStrength[i] = effectiveStrength(item);
-  ix.variantTokens[i] = shortTokens(said, false);
-  ix.commonPrior[i] = isCommonBrand(said);
+  put(ix, 'matchStrength', i, effectiveStrength(item));
+  put(ix, 'variantTokens', i, shortTokens(said, false));
+  put(ix, 'commonPrior', i, isCommonBrand(said));
   const p = phon(said);
   if (!p) return;
   const key = p.slice(0, 2);
@@ -161,27 +175,33 @@ function indexItem(item, i) {
   group.get(p).push(i);
 }
 
-function buildMatchIndex() {
-  const ix = matchIx();
-  const stock = store.db.stock;
+// The index of a whole list (the shared catalogue once, or a db of its own).
+function buildBase(items) {
   const t0 = Date.now();
-  ix.buckets = new Map();
-  ix.byId = new Map();
-  ix.indexById = new Map();
-  ix.searchText = new Array(stock.length);
-  ix.matchStrength = new Array(stock.length);
-  ix.variantTokens = new Array(stock.length);
-  ix.commonPrior = new Array(stock.length);
-  stock.forEach(indexItem);
-  console.log(`[index] ${stock.length} items, ${ix.buckets.size} buckets, built in ${Date.now() - t0} ms`);
+  const ix = newIndex(false);
+  items.forEach((item, i) => indexItem(ix, item, i));
+  console.log(`[index] ${items.length} items, ${ix.buckets.size} buckets, built in ${Date.now() - t0} ms`);
+  return ix;
+}
+// The shared catalogue's index, built once (start-up) and kept on the catalogue.
+function catalogueMatchIndex(cat) {
+  if (!cat.ix.match) cat.ix.match = buildBase(cat.items);
+  return cat.ix.match;
+}
+
+// The current shop's index: the shared catalogue's (no work) + its own added medicines.
+function buildMatchIndex() {
+  const db = store.db, cat = db.catalogue;
+  const base = cat ? catalogueMatchIndex(cat) : buildBase(db.stock);
+  const baseLen = cat ? cat.items.length : db.stock.length;
+  const ix = { base, baseLen, ext: newIndex(true), shopCache: { purchases: -1, bills: -1, stocked: new Set(), top: new Set() } };
+  for (let i = baseLen; i < db.stock.length; i++) indexItem(ix.ext, db.stock[i], i);
+  store.shop.ix.match = ix;
 }
 
 // A new item at the end of db.stock (already pushed by the caller).
 function addToMatchIndex(item) {
-  const ix = matchIx();
-  const i = store.db.stock.length - 1;
-  ix.searchText.push('');
-  indexItem(item, i);
+  indexItem(matchIx().ext, item, store.db.stock.length - 1);
 }
 
 // Score every brand in the given buckets against the spoken phonetic key.
@@ -191,10 +211,10 @@ function addToMatchIndex(item) {
 function scoreBuckets(keys, q, strength, spokenTokens, out, seen) {
   const ix = matchIx();
   for (const key of keys) {
-    const group = ix.buckets.get(key);
-    if (!group || seen.has(key)) continue;
+    if (seen.has(key)) continue;
     seen.add(key);
-    for (const [brandPhon, idxs] of group) {
+    const groups = [ix.base.buckets.get(key), ix.ext.buckets.get(key)].filter(Boolean);
+    for (const [brandPhon, idxs] of groups.flatMap(g => [...g])) {
       let base = similarity(q, brandPhon);
       let prefix = false;
       // Only the start of a longer name was said ("dol" for Dolonex, "pand" for Pan-D DSR): a guess to confirm.
@@ -205,12 +225,12 @@ function scoreBuckets(keys, q, strength, spokenTokens, out, seen) {
       if (base < 0.4) continue;   // too different to be useful
       for (const i of idxs) {
         let score = base;
-        const itemStrength = ix.matchStrength[i];
+        const itemStrength = at(ix, 'matchStrength', i);
         if (strength) {
           if (itemStrength === strength) score += 0.15;
           else if (itemStrength) score -= 0.3;
         }
-        const mine = ix.variantTokens[i];
+        const mine = at(ix, 'variantTokens', i);
         let miss = 0;
         for (const [said, asLetters] of spokenTokens) if (!mine.includes(said) && !mine.includes(asLetters)) miss++;
         for (const t of mine) if (!spokenTokens.some(([said, asLetters]) => said === t || asLetters === t)) miss++;
@@ -235,7 +255,8 @@ function match(spoken, strength) {
   // A shopkeeper-taught alias always wins (older aliases were saved with the decimal point removed).
   const aliases = store.db.aliases;
   const aliasId = aliases[q + '|' + strength] || aliases[q + '|' + strength.replace(/\D/g, '')];
-  const aliasItem = aliasId && ix.byId.get(aliasId);
+  const aliasAt = aliasId ? indexOf(aliasId) : undefined;
+  const aliasItem = aliasAt === undefined ? null : stock[aliasAt];
   if (aliasItem) results.push({ item: aliasItem, score: 1, base: 1, prior: 0, learned: true });
 
   // Main bucket first; widen to buckets with the same first letter if there are fewer than 5 good hits.
@@ -244,7 +265,7 @@ function match(spoken, strength) {
   const spokenTokens = shortTokens(spoken, true);
   scoreBuckets([q.slice(0, 2)], q, strength, spokenTokens, scored, seen);
   if (scored.filter(s => s.score >= 0.5).length < 5) {
-    const wider = [...ix.buckets.keys()].filter(k => k[0] === q[0]);
+    const wider = [...new Set([...ix.base.buckets.keys(), ...ix.ext.buckets.keys()])].filter(k => k[0] === q[0]);
     scoreBuckets(wider, q, strength, spokenTokens, scored, seen);
   }
 
@@ -269,7 +290,7 @@ function searchStock(q, limit) {
   const first = [], rest = [];
   for (let i = 0; i < stock.length && first.length < limit; i++) {
     if (!q) { first.push(stock[i]); continue; }
-    if (!ix.searchText[i].includes(q)) continue;
+    if (!at(ix, 'searchText', i).includes(q)) continue;
     const item = stock[i];
     if (item.name.toLowerCase().startsWith(q) || item.brand.toLowerCase().startsWith(q)) first.push(item);
     else if (rest.length < limit) rest.push(item);
@@ -310,8 +331,8 @@ function knownBrandWords() {
   const words = new Set();
   const add = name => { const w = brandWords(name).split(' ')[0]; if (w && w.length >= 3 && /^[a-z]+$/.test(w)) words.add(w); };
   for (const entries of commonBrands().values()) entries.forEach(e => add(e.join(' ')));
-  for (const id of new Set([...sets.stocked, ...sets.top])) { const item = ix.byId.get(id); if (item) add(spokenBrand(item.brand)); }
+  for (const id of new Set([...sets.stocked, ...sets.top])) { const i = indexOf(id); if (i !== undefined) add(spokenBrand(store.db.stock[i].brand)); }
   return [...words].sort();
 }
 
-module.exports = { getItem, hasItem, indexOf, buildMatchIndex, addToMatchIndex, match, searchStock, matchListName, spokenBrand, knownBrandWords };
+module.exports = { catalogueMatchIndex, getItem, hasItem, indexOf, buildMatchIndex, addToMatchIndex, match, searchStock, matchListName, spokenBrand, knownBrandWords };

@@ -17,7 +17,9 @@ const fs = require('fs');
 const path = require('path');
 const { DATA_DIR, DB_DIR, DB_PATH, BACKUP_DIR, SHOPS_DIR, DEMO_SHOP, MAX_OPEN_SHOPS } = require('../config');
 const { store, createShop, withShop, open, unload, freshDb, saveNow, flush, backupDaily } = require('../db/store');
-const { normaliseItem } = require('./catalogue');
+const { normaliseItem, sharedCatalogue, ownCopy } = require('./catalogue');
+const { catalogueMatchIndex } = require('./matching');
+const { catalogueSaltIndex } = require('./salt');
 const { buildIndexes } = require('./indexes');
 const accounts = require('./accounts');
 
@@ -71,14 +73,15 @@ const openShops = () => [...open_.values()].filter(s => s.db);
 
 /* ---------------- New shops ---------------- */
 
-// A new shop: its folder and a fresh copy of the catalogue with its name on the bill.
-async function createShopData(rec) {
+// A new shop: in memory at once (pointers into the shared catalogue, its name on the bill); its small db.json
+// is written after the answer has gone (nothing heavy before sign-up answers).
+function createShopData(rec) {
   const shop = contextFor(rec.id);
-  await withShop(shop, async () => {
+  withShop(shop, () => {
     store.db = freshDb();
     store.db.settings.shopName = rec.shopName;
-    await saveNow();
-    backupDaily(null, shop);
+    buildIndexes();                                   // the shared indexes + nothing of its own yet: instant
+    setImmediate(() => withShop(shop, () => { saveNow().then(() => backupDaily(null, shop)); }));
   });
   shop.usedAt = Date.now();
   evictIdle(shop);
@@ -87,8 +90,8 @@ async function createShopData(rec) {
 
 /* ---------------- The demo shop ---------------- */
 
-// The full catalogue (as before) with the demo stock's counts, batches and expiry dates on top:
-// a demo item that is in the catalogue changes that item, any other one is added.
+// The shared catalogue with the demo stock's counts, batches and expiry dates on top (the demo shop's own items):
+// a demo item that is in the catalogue becomes the shop's copy of that item, any other one is added.
 function demoDb() {
   const db = freshDb();
   db.settings.shopName = 'Demo Pharmacy';
@@ -103,7 +106,7 @@ function demoDb() {
   for (const d of demo) {
     const i = at.get(key(d));
     if (i === undefined) { db.stock.push({ ...d, id: 'DEMO' + d.id }); continue; }
-    const item = db.stock[i];
+    const item = db.stock[i] = ownCopy(db.stock[i]);
     Object.assign(item, { stock: d.stock, batch: d.batch, expiry: d.expiry, price: d.price > 0 ? d.price : item.price });
     if (d.rx !== null) item.rx = d.rx;
     if (d.salt && !item.salt) item.salt = d.salt;
@@ -142,6 +145,10 @@ function migrateLegacy() {
 // Everything the server needs before the first request. Returns { demo, claim } for the start-up message.
 async function setup() {
   fs.mkdirSync(DB_DIR, { recursive: true });
+  // The one shared medicine list and its search indexes: loaded once, before the first request.
+  const cat = sharedCatalogue();
+  catalogueMatchIndex(cat);
+  catalogueSaltIndex(cat);
   accounts.load();
   migrateLegacy();
   const unclaimed = accounts.unclaimedShop();

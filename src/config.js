@@ -6,7 +6,7 @@
  *   PHARMI_DATA_DIR   where the medicine source files are read from (default ./data; tests use a throw-away copy)
  *   PHARMI_QUIET=1    no request log lines (tests)
  *   DEMO_SHOP         true (default) | false: keep a "Demo Pharmacy" shop with a one-tap demo login
- *   PHARMI_MAX_OPEN_SHOPS   shops kept in memory at once (default 2; each holds its own copy of the stock)
+ *   PHARMI_MAX_OPEN_SHOPS   shops kept in memory at once (default 20; each holds only its own items, the catalogue is shared)
  *
  * Shop accounts: DB_DIR/accounts.json (shops, logins, sessions); each shop's data in DB_DIR/shops/<shopId>/.
  */
@@ -28,7 +28,7 @@ module.exports = {
   ACCOUNTS_PATH: path.join(DB_DIR, 'accounts.json'),
   SHOPS_DIR: path.join(DB_DIR, 'shops'),
   DEMO_SHOP: !/^(0|false|no|off)$/i.test(String(process.env.DEMO_SHOP || 'true').trim()),
-  MAX_OPEN_SHOPS: Math.max(1, Number(process.env.PHARMI_MAX_OPEN_SHOPS) || 2),
+  MAX_OPEN_SHOPS: Math.max(1, Number(process.env.PHARMI_MAX_OPEN_SHOPS) || 20),
   BACKUPS_KEPT: 7,
   PUBLIC_DIR: path.join(ROOT, 'public'),
   MAX_BODY: 100 * 1024,                 // JSON request bodies (100 KB)
