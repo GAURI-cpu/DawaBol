@@ -9,3 +9,5 @@ data/backups/
 data/accounts.json
 data/accounts.json.*
 data/shops/
+
+.claude/
