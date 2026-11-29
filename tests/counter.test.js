@@ -1,9 +1,9 @@
 /*
- * counter.test.js — checks public/counter.js: when the "Kitna hua?" counter saves a quick sale by itself,
+ * counter.test.js — checks public/js/state/counter.js: when the "Kitna hua?" counter saves a quick sale by itself,
  * rounding, and the total said in Hindi / Hinglish words.
  * Run:  node tests/counter.test.js       (fake timers: time moves only with clock.tick)
  */
-const C = require('../public/counter.js');
+const C = require('../public/js/state/counter.js');
 
 let passed = 0, failed = 0;
 const queue = [];

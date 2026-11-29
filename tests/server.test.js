@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const { crc32 } = require('../server.js');
+const { crc32 } = require('../src/services/xlsx.js');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 3900 + Math.floor(Math.random() * 90);
@@ -36,7 +36,7 @@ const call = async (method, p, body) => {
 };
 
 const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-  env: { ...process.env, PORT: String(PORT), PHARMI_DATA_DIR: tmp }, stdio: ['ignore', 'ignore', 'inherit']
+  env: { ...process.env, PORT: String(PORT), PHARMI_DATA_DIR: tmp, PHARMI_QUIET: '1' }, stdio: ['ignore', 'ignore', 'inherit']
 });
 
 (async () => {
@@ -368,6 +368,60 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     const top = (await call('GET', '/api/top-sellers?limit=5')).data.items;
     eq(top.length > 0 && top.length <= 5, true, 'some top sellers');
     eq(top.every((x, i) => i === 0 || top[i - 1].sold >= x.sold), true, 'most sold first');
+  });
+
+  // ---- Final integration: error shape, alerts, data safety ----
+  await test('every error has the same JSON shape { error, code }', async () => {
+    const a = await call('GET', '/api/nope');
+    const b = await call('GET', '/api/stock/NOPE');
+    const c = await call('POST', '/api/bills', { lines: [] });
+    eq([a.status, a.data.code, b.status, b.data.code, c.status, c.data.code], [404, 'not_found', 404, 'not_found', 400, 'bad_request']);
+    eq([typeof a.data.error, typeof b.data.error, typeof c.data.error], ['string', 'string', 'string'], 'readable messages');
+  });
+
+  await test('alerts: expiry groups, out of stock, returns per supplier, price changes and the badge count', async () => {
+    await call('POST', '/api/stock-in', { supplier: 'Shiv Distributors', lines: [{ id: 'M002', qty: 2, batch: 'OLD1', expiry: '2020-01', price: 99 }] });
+    const a = (await call('GET', '/api/alerts')).data;
+    eq(a.expiry.expired.some(x => x.id === 'M002' && x.batch === 'OLD1'), true, 'expired batch listed');
+    const g = a.returns.find(x => x.supplier === 'Shiv Distributors');
+    eq(!!g && g.items.some(x => x.batch === 'OLD1'), true, 'return grouped under its supplier');
+    eq(a.priceChanges[0].id === 'M002' && a.priceChanges[0].to === 99, true, 'MRP change recorded');
+    eq(a.summary.badge, a.summary.expired + a.summary.soon + a.summary.outOfStock, 'badge = expired + soon + sold out');
+    eq((await call('GET', '/api/alerts/summary')).data.badge, a.summary.badge, 'summary endpoint agrees');
+  });
+
+  await test('to-order list: Clear returns the old items and PUT puts them back (Undo)', async () => {
+    await call('POST', '/api/reorder', { items: [{ name: 'Ascoril', qty: 2 }] });
+    const cleared = await call('DELETE', '/api/reorder');
+    eq([(await call('GET', '/api/reorder')).data.items.length, cleared.data.items.length > 0], [0, true]);
+    eq((await call('PUT', '/api/reorder', { items: cleared.data.items })).data.count, cleared.data.items.length, 'restored');
+  });
+
+  await test('daily sales CSV for the accountant: one row per sale and a total row', async () => {
+    const r = await fetch(BASE + '/api/export/sales.csv');
+    const text = await r.text();
+    eq([r.status, /text\/csv/.test(r.headers.get('content-type')), /attachment/.test(r.headers.get('content-disposition'))], [200, true, true]);
+    const today = (await call('GET', '/api/bills/today')).data;
+    eq(text.replace(/^﻿/, '').trim().split(/\r\n/).length, today.count + 2, 'header + sales + total');
+    eq((await call('GET', '/api/export/sales.csv?date=29-11-2026')).status, 400, 'bad date refused');
+  });
+
+  await test('export all data -> import: bills, settings and changed stock come back exactly', async () => {
+    const exp = await fetch(BASE + '/api/export');
+    eq([exp.status, /attachment/.test(exp.headers.get('content-disposition'))], [200, true], 'download');
+    const data = await exp.json();
+    eq([data.app, data.schemaVersion, data.stock.mode], ['pharmi', 2, 'changes'], 'format');
+    const before = { bills: (await call('GET', '/api/bills/today')).data.count, m002: (await call('GET', '/api/stock/M002')).data };
+    await call('POST', '/api/reset');
+    eq((await call('GET', '/api/bills/today')).data.count, 0, 'reset cleared the bills');
+    const imp = await call('POST', '/api/import', data);
+    eq(imp.status, 200, 'imported');
+    eq((await call('GET', '/api/bills/today')).data.count, before.bills, 'bills back');
+    eq((await call('GET', '/api/stock/M002')).data, before.m002, 'stock item back');
+    eq((await call('POST', '/api/import', { hello: 1 })).status, 400, 'a random file is refused');
+    const backups = (await call('GET', '/api/backups')).data.backups;
+    eq(backups.some(f => /before-import/.test(f)), true, 'backup taken before the import');
+    eq(backups.some(f => /^db-\d{4}-\d{2}-\d{2}\.json\.gz$/.test(f)), true, 'daily backup exists');
   });
 
   server.kill();

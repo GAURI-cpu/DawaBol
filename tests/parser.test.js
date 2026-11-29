@@ -1,9 +1,9 @@
 /*
- * parser.test.js — checks public/parser.js without any test framework.
+ * parser.test.js — checks public/js/parser (all modules) without any test framework.
  * Run:  node tests/parser.test.js
  * Prints PASS/FAIL for each test and a final count; exits with code 1 if anything fails.
  */
-const P = require('../public/parser.js');
+const P = require('../public/js/parser/index.js');
 
 let passed = 0, failed = 0;
 
@@ -520,7 +520,7 @@ test('routeCommand: misspelled / misheard variants still work (1–2 per command
     expiryShare: ['expiri report whatsapp karo'], expiry: ['expiri batao', 'kya expair ho raha hai'],
     today: ['aaj ka hisab', 'aj ki sale'], check: ['parchee check', 'parchi chek'], camera: ['foto lo', 'scan kro'],
     reset: ['riset karo'], 'tab:stock': ['stok kholo'], 'tab:today': ['aaj kolo'], 'tab:sheet': ['sheet kolo'],
-    'tab:settings': ['setings kholo'], 'tab:bill': ['bil kholo'], 'mode:silent': ['silent mod', 'chup rho'],
+    'tab:settings': ['setings kholo'], 'tab:counter': ['bil kholo'], 'tab:alerts': ['alart kholo'], 'mode:silent': ['silent mod', 'chup rho'],
     'mode:discreet': ['dhire bolo'], 'mode:normal': ['bolna suru karo'], help: ['helpp', 'kya kya bol sakte he']
   };
   Object.entries(variants).forEach(([want, list]) => list.forEach(v => eq(actionOf(P.routeCommand(v)), want, v)));

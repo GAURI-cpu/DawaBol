@@ -8,7 +8,7 @@
  *       node tools/benchmark.js --seed 7        (a different fixed sample)
  *       node tools/benchmark.js --compare reports/benchmark.before.json   (adds a before/after table)
  *
- * Node built-ins only. It loads the same stock and indexes as the server (server.js loadForTools)
+ * Node built-ins only. It loads the same stock and indexes as the server (src/app.js loadForTools)
  * and runs the same pipeline as the app for every spoken variant of every item:
  *   routing (commands, questions, stock-in ...) -> doctor / discount / payment / customer words
  *   -> parser.parse() -> salt-or-brand check (as app.js) -> server match() -> parser.decide()
@@ -33,8 +33,8 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const P = require(path.join(ROOT, 'public', 'parser.js'));
-const S = require(path.join(ROOT, 'server.js'));
+const P = require(path.join(ROOT, 'public', 'js', 'parser', 'index.js'));
+const S = { ...require(path.join(ROOT, 'src', 'app.js')), ...require(path.join(ROOT, 'src', 'services', 'matching.js')), ...require(path.join(ROOT, 'src', 'services', 'salt.js')) };
 
 /* ---------------- Options ---------------- */
 const argv = process.argv.slice(2);

@@ -1,11 +1,11 @@
 /*
- * salt.test.js — checks the salt helpers (server.js) and salt-name matching (parser.js).
+ * salt.test.js — checks the salt helpers (src/services/salt.js) and salt-name matching (public/js/parser).
  * Run:  node tests/salt.test.js
  * Prints PASS/FAIL for each test and a final count; exits with code 1 if anything fails.
  * Requiring server.js does not start the server (it only starts when run directly).
  */
-const { parseSalt, saltKey } = require('../server.js');
-const P = require('../public/parser.js');
+const { parseSalt, saltKey } = require('../src/services/salt.js');
+const P = require('../public/js/parser/index.js');
 
 let passed = 0, failed = 0;
 

@@ -1,9 +1,9 @@
 /*
- * voice.test.js — checks public/voice.js (one speak() with Normal / Discreet / Silent) without a browser.
+ * voice.test.js — checks public/js/voice/speech.js (one speak() with Normal / Discreet / Silent) without a browser.
  * Run:  node tests/voice.test.js
  * speechSynthesis, SpeechSynthesisUtterance, AudioContext, vibrate and localStorage are fakes that record calls.
  */
-const V = require('../public/voice.js');
+const V = require('../public/js/voice/speech.js');
 
 let passed = 0, failed = 0;
 function test(name, fn) {

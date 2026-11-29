@@ -1,0 +1,5 @@
+{
+  "type": "module",
+  "private": true,
+  "description": "Browser code as native ES modules. This file only tells Node (server, tests) that these .js files are ES modules."
+}

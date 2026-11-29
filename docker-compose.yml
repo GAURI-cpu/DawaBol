@@ -9,9 +9,11 @@ services:
       - PORT=3000
       - DB_DIR=/app/storage
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-}
     volumes:
-      - pharmi-data:/app/storage   # bills and stock survive restarts
+      - pharmi-data:/app/storage   # db.json + daily backups survive restarts
     restart: unless-stopped
+    stop_grace_period: 15s       # time to save db.json on "docker compose down"
 
 volumes:
   pharmi-data:

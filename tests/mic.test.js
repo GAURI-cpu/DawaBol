@@ -1,9 +1,9 @@
 /*
- * mic.test.js — checks public/mic.js (tap-to-toggle listening with automatic stop) without a browser.
+ * mic.test.js — checks public/js/voice/recognition.js (tap-to-toggle listening with automatic stop) without a browser.
  * Run:  node tests/mic.test.js
  * SpeechRecognition and the timers are fakes: time only moves when the test calls clock.tick(ms).
  */
-const M = require('../public/mic.js');
+const M = require('../public/js/voice/recognition.js');
 
 let passed = 0, failed = 0;
 function test(name, fn) {

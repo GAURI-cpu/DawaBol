@@ -1,0 +1,13 @@
+{
+  "name": "pharmi",
+  "version": "1.0.0",
+  "description": "Pharmi — voice-first billing for Indian chemist shops (submitted in Round 1 as DawaBol). Node built-ins only.",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/run-all.js",
+    "benchmark": "node tools/benchmark.js --sample 2000"
+  }
+}

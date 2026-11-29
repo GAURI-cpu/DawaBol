@@ -1,4 +1,4 @@
-# Keep the build context like a fresh GitHub clone: no local big data files, no secrets.
+# Keep the build context like a fresh GitHub clone: no local big data files, no secrets, no tests.
 .git
 node_modules
 .env
@@ -6,6 +6,9 @@ data/medicines.csv
 data/catalogue.json
 data/stock.seed.json
 data/db.json
+data/db.json.*
+data/backups
 data/*.tmp
 tests/
+reports/
 *.log

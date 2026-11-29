@@ -1,0 +1,75 @@
+/* ==========================================================================
+   Pharmi design tokens — "Honey chai". Every colour, size, radius, shadow, layer and
+   duration in the app comes from here. Nothing else in the CSS uses a raw value for these.
+   ========================================================================== */
+:root {
+  /* ---- Colour: surfaces and ink ---- */
+  --bg:            #FFF8EC;   /* page, warm cream */
+  --surface:       #FFFFFF;   /* cards, rows */
+  --surface-warm:  #FCE9C6;   /* caption, questions, selected states */
+  --surface-sunk:  #FBF1DF;   /* skeletons, table head, tax breakdown */
+  --border:        #F0DDB8;
+  --border-input:  #A6804F;   /* 3:1 against white so a text box edge is visible */
+  --ink:           #3A2A14;   /* main text (13.9:1 on --bg) */
+  --ink-soft:      #6B5233;   /* secondary text (6.9:1 on --bg) */
+
+  /* ---- Colour: brand ---- */
+  --primary:       #5A3A1E;   /* chai brown: primary buttons, active tab, totals */
+  --primary-dark:  #4A2F17;
+  --on-primary:    #FFE7B8;
+  --accent:        #E8A33D;   /* honey gold: mic, focus ring, badges */
+  --on-accent:     #3A2A14;
+  --accent-soft:   #FFF1D6;   /* hover */
+
+  /* ---- Colour: status (background + ink pairs, all ≥ 4.5:1) ---- */
+  --ok-bg:     #EAF1DC; --ok-ink:     #3E5A1E; --ok-line:     #C9DBAE;
+  --low-bg:    #FDEFD3; --low-ink:    #7A4A00; --low-line:    #F1D49B;
+  --warn-bg:   #FBE0D6; --warn-ink:   #8E2E12; --warn-line:   #F2C2AF;
+  --danger-bg: #FCE3E1; --danger-ink: #A3261E; --danger-line: #F3BDB8;
+  --info-bg:   #E7EEF5; --info-ink:   #2C4A66; --info-line:   #C6D5E4;
+  --danger-dark: #861E17;   /* hover on a solid danger button */
+  --disabled:  #D9C7A6;
+
+  /* ---- Print: black on white for printers ---- */
+  --print-paper: #FFFFFF; --print-ink: #000000; --print-muted: #555555; --print-head: #444444;
+  --print-line: #999999;  --print-rule: #DDDDDD;
+
+  /* ---- Spacing scale: 4 / 8 / 12 / 16 / 24 / 32 ---- */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+
+  /* ---- Radii: 8 / 12 / 20 (and fully round) ---- */
+  --r-sm: 8px; --r-md: 12px; --r-lg: 20px; --r-pill: 999px;
+
+  /* ---- Type scale: 12 / 14 / 16 / 20 / 28 / 56 ---- */
+  --fs-xs: 12px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 20px; --fs-xl: 28px; --fs-hero: 56px;
+  --fw-regular: 400; --fw-medium: 500; --fw-semi: 600; --fw-bold: 700; --fw-heavy: 800;
+  --lh-tight: 1.2; --lh-body: 1.5;
+  --font: "Mukta", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
+
+  /* ---- Shadows: two levels ---- */
+  --shadow-1: 0 2px 8px rgba(58, 42, 20, 0.08);      /* raised: caption, sticky footers */
+  --shadow-2: 0 12px 32px rgba(58, 42, 20, 0.22);    /* floating: menus, toasts, sheets */
+  --ring-1: rgba(232, 163, 61, 0.35);                /* the mic's listening rings (accent) */
+  --ring-2: rgba(232, 163, 61, 0.15);
+  --scrim:  rgba(58, 42, 20, 0.35);                  /* behind a bottom sheet */
+
+  /* ---- Layers ---- */
+  --z-sticky: 5; --z-dock: 10; --z-header: 20; --z-toast: 30; --z-sheet: 40; --z-overlay: 50;
+
+  /* ---- Motion: 150 / 250 / 400 ms (all off with prefers-reduced-motion) ---- */
+  --dur-fast: 150ms; --dur-base: 250ms; --dur-slow: 400ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* ---- Sizes ---- */
+  --tap: 44px;               /* smallest touch target */
+  --tap-lg: 52px;
+  --icon: 22px;
+  --mic: 64px;
+  --topbar-h: 60px;          /* measured by ui/shell.js */
+  --dock-h: 160px;
+  --frame-bg: #F6E7CC;       /* wide screens: the page around the phone frame */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; }
+}

@@ -11,189 +11,105 @@
   <title>Pharmi — voice billing for chemists</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/screens.css">
+  <link rel="modulepreload" href="/js/main.js">
+  <script type="module" src="/js/main.js"></script>
 </head>
 <body>
 
-  <!-- App shell: top bar, one scrolling main area, bottom dock (caption + mic + tabs). The page itself never scrolls.
+  <!-- App shell: header, one scrolling main area, the mic dock and 4 tabs. The page itself never scrolls.
        On wide screens it is shown as a phone in the middle of the page. -->
-  <div id="app-shell" class="app-shell" data-view="bill">
+  <div id="app-shell" class="app-shell" data-view="counter">
 
-    <!-- ============ Top bar: logo left, one round language button right ============ -->
+    <!-- ============ Header: the same on every tab ============ -->
     <header class="topbar">
-      <h1 class="brand">
-        <img class="brand-mark" src="icon.svg" alt="" width="28" height="28">
-        <span class="brand-name">Pharmi</span>
-      </h1>
+      <img class="brand-mark" src="icon.svg" alt="Pharmi" width="32" height="32">
+      <h1 id="page-title" class="page-title">Kitna hua?</h1>
       <div class="head-actions">
-      <!-- Voice replies: tap cycles Normal → Discreet → Silent; long-press opens the menu -->
-      <div class="lang-wrap voice-wrap">
-        <button type="button" id="voice-btn" class="lang-btn voice-btn" data-mode="normal" aria-haspopup="true" aria-expanded="false"
-                aria-controls="voice-menu" aria-label="Voice replies: Normal">
-          <svg class="icon vm vm-normal" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
-          <svg class="icon vm vm-discreet" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 10.2a2.6 2.6 0 0 1 0 3.6"/><path d="M19 12h.01"/></svg>
-          <svg class="icon vm vm-silent" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
-        </button>
-        <div id="voice-menu" class="lang-menu" role="group" aria-label="Voice replies" data-i18n-aria="voiceReplies" hidden>
-          <button type="button" data-voice-mode="normal" aria-pressed="false">🔊 <span data-i18n="mode_normal">Normal</span></button>
-          <button type="button" data-voice-mode="discreet" aria-pressed="false">🤫 <span data-i18n="mode_discreet">Discreet</span></button>
-          <button type="button" data-voice-mode="silent" aria-pressed="false">🔇 <span data-i18n="mode_silent">Silent</span></button>
+        <!-- Voice replies: tap cycles Normal → Discreet → Silent; long-press (or ↓) opens the menu -->
+        <div class="menu-wrap">
+          <button type="button" id="voice-btn" class="icon-btn voice-btn" data-mode="normal" aria-haspopup="true" aria-expanded="false"
+                  aria-controls="voice-menu" aria-label="Voice replies: Normal">
+            <svg class="icon vm vm-normal" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+            <svg class="icon vm vm-discreet" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 10.2a2.6 2.6 0 0 1 0 3.6"/><path d="M19 12h.01"/></svg>
+            <svg class="icon vm vm-silent" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+          </button>
+          <div id="voice-menu" class="menu" role="group" aria-label="Voice replies" data-i18n-aria="voiceReplies" hidden>
+            <button type="button" data-voice-mode="normal" aria-pressed="false">🔊 <span data-i18n="mode_normal">Normal</span></button>
+            <button type="button" data-voice-mode="discreet" aria-pressed="false">🤫 <span data-i18n="mode_discreet">Discreet</span></button>
+            <button type="button" data-voice-mode="silent" aria-pressed="false">🔇 <span data-i18n="mode_silent">Silent</span></button>
+          </div>
         </div>
-      </div>
-      <!-- Shows "EN" / "Hi" / "हि"; opens a tiny menu. Speech language follows it (override in Settings). -->
-      <div class="lang-wrap">
-        <button type="button" id="lang-btn" class="lang-btn" aria-haspopup="true" aria-expanded="false"
-                aria-controls="lang-switch" aria-label="Language" data-i18n-aria="language">EN</button>
-        <div id="lang-switch" class="lang-menu" role="group" aria-label="Language" hidden>
-          <button type="button" data-lang="en" aria-pressed="false">English</button>
-          <button type="button" data-lang="hinglish" aria-pressed="false">Hinglish</button>
-          <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
+        <!-- Shows "EN" / "Hi" / "हि"; speech language follows it (override in Settings) -->
+        <div class="menu-wrap">
+          <button type="button" id="lang-btn" class="icon-btn lang-btn" aria-haspopup="true" aria-expanded="false"
+                  aria-controls="lang-menu" aria-label="Language" data-i18n-aria="language">EN</button>
+          <div id="lang-menu" class="menu" role="group" aria-label="Language" data-i18n-aria="language" hidden>
+            <button type="button" data-lang="en" aria-pressed="false">English</button>
+            <button type="button" data-lang="hinglish" aria-pressed="false">Hinglish</button>
+            <button type="button" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
+          </div>
         </div>
-      </div>
       </div>
     </header>
-
-    <!-- First load: "Loading medicines…" until /api/health answers; after 10 s a friendly error + Retry -->
-    <div id="boot" class="boot" role="status" aria-live="polite">
-      <div id="boot-loading" class="boot-box">
-        <span class="spinner" aria-hidden="true"></span>
-        <p data-i18n="loadingMeds">Loading medicines…</p>
-      </div>
-      <div id="boot-error" class="boot-box" hidden>
-        <p class="boot-title" data-i18n="serverDown">Server not reachable. Is Pharmi running? (docker compose up)</p>
-        <button type="button" id="btn-retry" class="btn btn-primary"><span data-i18n="retry">Retry</span></button>
-      </div>
-    </div>
 
     <!-- ============ Main area: the only part that scrolls ============ -->
     <main id="main" class="content">
 
-      <!-- ============ Bill view ============ -->
-      <section id="view-bill" class="view" aria-labelledby="tab-bill">
-
-        <p id="mic-unsupported" class="notice notice-warn" hidden data-i18n="micUnsupported">
-          Voice input is not available in this browser. Please type your order, or use Chrome.
-        </p>
-
-        <!-- Microphone permission denied: how to allow it, or type instead -->
-        <div id="mic-blocked" class="card mic-blocked" role="alert" hidden>
+      <!-- ============ 1. Counter: "Kitna hua?", bill → checkout, parchi check, quick-tap top sellers ============ -->
+      <section id="view-counter" class="view" aria-labelledby="tab-counter">
+        <p id="mic-unsupported" class="notice notice-warn" hidden data-i18n="micUnsupported">Voice input is not available in this browser.</p>
+        <div id="mic-blocked" class="notice notice-warn mic-blocked" role="alert" hidden>
           <p data-i18n="micBlocked">Microphone blocked. Click the lock icon in the address bar → Allow microphone, then reload.</p>
-          <button type="button" id="btn-type-instead" class="btn btn-outline"><span data-i18n="typeInstead">You can type instead</span></button>
+          <button type="button" id="btn-type-instead" class="btn btn-secondary btn-sm"><span data-i18n="typeInstead">You can type instead</span></button>
         </div>
 
-        <!-- Choice questions, e.g. "Azithral 250 or 500?" — filled by app.js -->
+        <!-- Questions ("Azithral 250 or 500?") and answers to shop questions -->
         <div id="questions" class="questions" aria-live="polite"></div>
 
-        <!-- Stock-in (purchase entry): separate from the bill. Filled by app.js. -->
-        <div id="stockin-card" class="card stockin-card" hidden>
-          <div class="bill-head">
-            <h2>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM12 8v8M8 12h8"/></svg>
-              <span data-i18n="stockInTitle">Stock in</span>
-            </h2>
-          </div>
-          <ul id="stockin-lines" class="bill-lines"></ul>
-          <div class="bill-actions">
-            <button type="button" id="btn-stockin-cancel" class="btn btn-ghost">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-              <span data-i18n="cancel">Cancel</span>
-            </button>
-            <button type="button" id="btn-stockin-confirm" class="btn btn-primary">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-              <span data-i18n="confirmStock">Confirm stock</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- New medicine (said as "naya item ..."). The form is built by app.js. -->
-        <div id="newitem-card" class="card newitem-card" hidden>
-          <div class="bill-head"><h2 data-i18n="newItemTitle">New medicine</h2></div>
-          <div id="newitem-form"></div>
-          <p id="newitem-exists" class="notice notice-warn" hidden></p>
-          <div class="bill-actions">
-            <button type="button" id="btn-newitem-cancel" class="btn btn-ghost">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-              <span data-i18n="cancel">Cancel</span>
-            </button>
-            <button type="button" id="btn-newitem-confirm" class="btn btn-primary">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-              <span data-i18n="addItem">Add medicine</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Parchi check: what the prescription needs, what is in stock, which batch to give (app.js) -->
-        <div id="check-card" class="card check-card" hidden>
-          <div class="check-head">
-            <h2>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V2.8h6V4M8.5 13l2.5 2.5 4.5-5"/></svg>
-              <span data-i18n="checkTitle">Parchi check</span>
-            </h2>
-            <button type="button" id="btn-check-close" class="link-btn"><span data-i18n="close">Close</span></button>
+        <!-- Parchi check: what the prescription needs, what is in stock, which batch to give -->
+        <section id="check-card" class="card card-accent check-card" hidden aria-labelledby="check-title">
+          <div class="card-head">
+            <h2 id="check-title" class="card-title"><span data-i18n="checkTitle">Parchi check</span></h2>
+            <button type="button" id="btn-check-close" class="btn btn-text btn-sm"><span data-i18n="close">Close</span></button>
           </div>
           <p id="check-summary" class="check-summary"></p>
-          <p id="check-hint" class="check-hint" data-i18n="checkHint">Read the medicines on the parchi. Say "done" when finished.</p>
+          <p id="check-hint" class="hint" data-i18n="checkHint">Read the medicines on the parchi. Say "done" when finished.</p>
           <ul id="check-list" class="check-list"></ul>
-          <button type="button" id="btn-check-bill" class="btn btn-primary btn-block">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>
-            <span data-i18n="makeBill">Make bill</span>
-          </button>
-        </div>
+          <button type="button" id="btn-check-bill" class="btn btn-primary btn-block"><span data-i18n="makeBill">Make bill</span></button>
+        </section>
 
-        <!-- ===== "Kitna hua?" counter (main screen): the total while calculating; sales save themselves ===== -->
-        <div id="counter-card" class="card counter-card" hidden>
+        <!-- "Kitna hua?" — the big total; sales save themselves as quick sales -->
+        <section id="counter-card" class="card counter-card" hidden aria-labelledby="counter-title">
           <p id="counter-title" class="counter-title">Total</p>
           <p id="counter-total" class="counter-total" aria-live="polite">₹0</p>
           <p id="counter-approx" class="counter-approx" hidden></p>
-          <p id="counter-expired" class="counter-expired" role="alert" hidden></p>
+          <p id="counter-expired" class="notice notice-danger" role="alert" hidden></p>
           <ul id="counter-lines" class="counter-lines"></ul>
-          <p id="counter-warn" class="counter-warn" hidden></p>
-          <p id="counter-empty" class="counter-hint" data-i18n="counterHint">Tap the mic and say the items: "Dolo do, Pan-D ek"</p>
-          <!-- Top sellers: one tap adds one strip -->
-          <div id="counter-chips" class="counter-chips"></div>
-          <div class="counter-actions">
-            <button type="button" id="btn-counter-bill" class="btn btn-outline"><span data-i18n="billDo">Bill do</span></button>
+          <p id="counter-warn" class="notice notice-warn" hidden></p>
+          <div id="counter-empty" class="counter-empty"></div>
+          <div id="counter-chips" class="chips chips-center" aria-label="Top sellers" data-i18n-aria="topSellers"></div>
+          <div class="action-row">
+            <button type="button" id="btn-counter-bill" class="btn btn-secondary"><span data-i18n="billDo">Make bill</span></button>
             <button type="button" id="btn-counter-next" class="btn btn-primary"><span data-i18n="counterNextBtn">Next customer →</span></button>
           </div>
-          <button type="button" id="btn-counter-check" class="link-btn counter-check">
+          <button type="button" id="btn-counter-check" class="btn btn-text btn-sm center">
             <span data-i18n="checkParchi">Check parchi</span>
           </button>
-        </div>
+        </section>
 
-        <!-- ===== Step 1 — BILL: only the lines, the total and "Next" ===== -->
-        <div id="bill-card" class="card bill-card">
-          <div id="bill-head" class="bill-head">
-            <h2 data-i18n="billTitle">Bill</h2>
-            <!-- "Sharma ji · Dr. Mehta" when set (by voice or at checkout) -->
-            <p id="bill-people" class="bill-people" hidden></p>
+        <!-- Bill (step 1): lines, total, Next -->
+        <section id="bill-card" class="card bill-card" aria-labelledby="bill-title">
+          <div id="bill-head" class="card-head">
+            <h2 id="bill-title" class="card-title" data-i18n="billTitle">Bill</h2>
+            <p id="bill-people" class="hint" hidden></p>
           </div>
-          <!-- Empty bill: centred between the header and the mic. Each chip runs its text as if spoken. -->
-          <div id="bill-empty" class="empty-state">
-            <svg class="empty-mic" viewBox="0 0 96 96" aria-hidden="true">
-              <circle cx="48" cy="48" r="46" fill="var(--surface-warm)"/>
-              <circle cx="48" cy="48" r="32" fill="var(--accent-soft)"/>
-              <g fill="none" stroke="var(--primary)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="40" y="26" width="16" height="28" rx="8"/>
-                <path d="M32 46a16 16 0 0 0 32 0M48 62v8"/>
-              </g>
-            </svg>
-            <h3 class="empty-title" data-i18n="emptyBill">Hold the mic and say your order</h3>
-            <p class="empty-label" data-i18n="trySaying">Try saying:</p>
-            <div class="example-chips">
-              <button type="button" class="example-chip" data-example="Dolo 650 do patta, Pan-D ek strip"><svg class="icon chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z"/><path d="M8.5 10.5h7"/></svg><span>Dolo 650 do patta, Pan-D ek strip</span></button>
-              <button type="button" class="example-chip" data-example="Paracetamol 650 sasta wala"><svg class="icon chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z"/><path d="M8.5 10.5h7"/></svg><span>Paracetamol 650 sasta wala</span></button>
-              <button type="button" class="example-chip" data-example="Telma 40 kitna bacha hai?"><svg class="icon chip-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z"/><path d="M8.5 10.5h7"/></svg><span>Telma 40 kitna bacha hai?</span></button>
-            </div>
-            <!-- Read a prescription and see what is in stock before billing -->
-            <button type="button" id="btn-check" class="btn btn-outline check-btn">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V2.8h6V4M8.5 13l2.5 2.5 4.5-5"/></svg>
-              <span data-i18n="checkParchi">Check parchi</span>
-            </button>
-          </div>
-          <!-- One row per line; tap a row to change quantity, add a dose or remove it (app.js) -->
+          <div id="bill-empty"></div>
           <ul id="bill-lines" class="bill-lines"></ul>
-          <!-- Sticky at the bottom of the main area: double-dose line, total, Cancel, Next -->
           <div id="bill-foot" class="bill-foot" hidden>
             <div id="dose-warning" class="dose-warning" hidden></div>
             <div class="foot-row">
@@ -201,299 +117,189 @@
                 <span class="total-label" data-i18n="total">Total</span>
                 <strong id="bill-total" class="total-value">₹0.00</strong>
               </div>
-              <button type="button" id="btn-cancel" class="link-btn"><span data-i18n="cancel">Cancel</span></button>
-              <button type="button" id="btn-next" class="btn btn-primary btn-next"><span data-i18n="next">Next →</span></button>
+              <button type="button" id="btn-cancel" class="btn btn-text"><span data-i18n="cancel">Cancel</span></button>
+              <button type="button" id="btn-next" class="btn btn-primary btn-lg"><span data-i18n="next">Next →</span></button>
             </div>
           </div>
-        </div>
+        </section>
 
-        <!-- ===== Step 2 — CHECKOUT: payment, customer, doctor, discount, tax, Save ===== -->
-        <div id="checkout" class="card checkout-card" hidden>
-          <div class="co-head">
-            <button type="button" id="btn-back" class="back-btn"><span data-i18n="backToBill">‹ Bill</span></button>
-            <h2 data-i18n="checkoutTitle">Checkout</h2>
+        <!-- Checkout (step 2): payment, customer, doctor, discount, tax, Save -->
+        <section id="checkout" class="card checkout-card" hidden aria-labelledby="checkout-title">
+          <div class="card-head">
+            <button type="button" id="btn-back" class="btn btn-text btn-sm"><span data-i18n="backToBill">‹ Bill</span></button>
+            <h2 id="checkout-title" class="card-title" data-i18n="checkoutTitle">Checkout</h2>
           </div>
-          <!-- app.js fills: payment buttons, Customer / Doctor / Discount rows, tax details -->
           <div id="bill-money" class="bill-money"></div>
           <div class="co-total">
             <span data-i18n="total">Total</span>
             <strong id="checkout-total">₹0.00</strong>
           </div>
-          <button type="button" id="btn-confirm" class="btn btn-primary btn-block">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-            <span data-i18n="saveBill">Save bill</span>
-          </button>
-        </div>
+          <button type="button" id="btn-confirm" class="btn btn-primary btn-block"><span data-i18n="saveBill">Save bill</span></button>
+        </section>
 
-        <!-- Shown after a bill is saved -->
-        <div id="saved" class="card saved-card" hidden>
+        <!-- After a bill is saved: print, WhatsApp, next -->
+        <section id="saved" class="card card-ok saved-card" hidden aria-labelledby="saved-title">
           <svg class="saved-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>
-          <p class="saved-title" data-i18n="savedTitle">Bill saved</p>
-          <p class="saved-no"><span data-i18n="billNo">Bill no.</span> <strong id="saved-billno"></strong></p>
-          <!-- "Pay with UPI" link + QR (only for UPI bills when a UPI ID is set) -->
+          <h2 id="saved-title" class="saved-title" data-i18n="savedTitle">Bill saved</h2>
+          <p class="hint"><span data-i18n="billNo">Bill no.</span> <strong id="saved-billno"></strong></p>
           <div id="upi-box" class="upi-box" hidden></div>
-          <div class="saved-actions saved-actions-3">
-            <button type="button" id="btn-print" class="btn btn-outline">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V3.5h10V9M7 17H4.5V10h15v7H17M7 14h10v6.5H7z"/></svg>
-              <span data-i18n="printBill">Print bill</span>
-            </button>
-            <a id="btn-whatsapp" class="btn btn-outline" href="#" target="_blank" rel="noopener">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1z"/></svg>
-              <span data-i18n="whatsapp">Share on WhatsApp</span>
-            </a>
-            <button type="button" id="btn-new" class="btn btn-primary">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-              <span data-i18n="newBill">New bill</span>
-            </button>
+          <div class="action-grid">
+            <button type="button" id="btn-print" class="btn btn-secondary"><span data-i18n="printBill">Print bill</span></button>
+            <a id="btn-whatsapp" class="btn btn-secondary" href="#" target="_blank" rel="noopener"><span data-i18n="whatsapp">Share on WhatsApp</span></a>
+            <button type="button" id="btn-new" class="btn btn-primary span-2"><span data-i18n="newBill">New bill</span></button>
           </div>
-          <!-- The GST invoice and dosage slip for the saved bill (filled by app.js), folded away -->
           <details class="saved-more">
             <summary data-i18n="viewInvoice">View invoice</summary>
             <div id="saved-invoice" class="saved-invoice"></div>
           </details>
-        </div>
+        </section>
       </section>
 
-      <!-- ============ Stock view ============ -->
+      <!-- ============ 2. Stock: search/list, voice stock-in, new items, CSV purchase list, voice sheet ============ -->
       <section id="view-stock" class="view" aria-labelledby="tab-stock" hidden>
-        <h2 class="view-title" data-i18n="tabStock">Stock</h2>
-        <!-- Search stays at the top of the main area while the list scrolls -->
-        <div class="search-row">
-          <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-          <label for="stock-search" class="visually-hidden" data-i18n="stockSearchLabel">Search medicines</label>
-          <input id="stock-search" type="search" placeholder="Search name or salt" data-i18n-placeholder="stockSearch">
-        </div>
-        <div class="stock-tools">
-          <button type="button" id="btn-add-item" class="btn btn-outline">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            <span data-i18n="addNewMedicine">Add new medicine</span>
-          </button>
-          <label class="btn btn-outline file-btn">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v4.5h14V15"/></svg>
-            <span data-i18n="uploadCsv">Upload purchase list (CSV)</span>
-            <input id="csv-input" type="file" accept=".csv,text/csv" class="visually-hidden">
-          </label>
+        <div id="stock-pane-switch" class="pane-switch"></div>
+
+        <!-- Voice stock-in ("Stock aaya …") and its questions -->
+        <div id="stock-questions" class="questions" aria-live="polite"></div>
+        <section id="stockin-card" class="card card-ok" hidden aria-labelledby="stockin-title">
+          <h2 id="stockin-title" class="card-title" data-i18n="stockInTitle">Stock in</h2>
+          <ul id="stockin-lines" class="stockin-lines"></ul>
+          <div class="action-row">
+            <button type="button" id="btn-stockin-cancel" class="btn btn-secondary"><span data-i18n="cancel">Cancel</span></button>
+            <button type="button" id="btn-stockin-confirm" class="btn btn-primary"><span data-i18n="confirmStock">Confirm stock</span></button>
+          </div>
+        </section>
+        <section id="newitem-card" class="card card-accent" hidden aria-labelledby="newitem-title">
+          <h2 id="newitem-title" class="card-title" data-i18n="newItemTitle">New medicine</h2>
+          <div id="newitem-form"></div>
+          <p id="newitem-exists" class="notice notice-warn" hidden></p>
+          <div class="action-row">
+            <button type="button" id="btn-newitem-cancel" class="btn btn-secondary"><span data-i18n="cancel">Cancel</span></button>
+            <button type="button" id="btn-newitem-confirm" class="btn btn-primary"><span data-i18n="addItem">Add medicine</span></button>
+          </div>
+        </section>
+
+        <!-- Pane: medicines -->
+        <div id="stock-pane-list" class="pane">
+          <div id="stock-search-box" class="sticky-top"></div>
+          <div class="tool-row">
+            <button type="button" id="btn-add-item" class="btn btn-secondary"><span data-i18n="addNewMedicine">Add new medicine</span></button>
+            <label class="btn btn-secondary file-btn">
+              <span data-i18n="uploadCsv">Upload purchase list (CSV)</span>
+              <input id="csv-input" type="file" accept=".csv,text/csv" class="visually-hidden">
+            </label>
+          </div>
+          <section id="item-form-wrap" class="card" hidden aria-labelledby="item-form-title">
+            <h2 id="item-form-title" class="card-title" data-i18n="newItemTitle">New medicine</h2>
+            <div id="item-form"></div>
+            <div class="action-row">
+              <button type="button" id="btn-item-cancel" class="btn btn-secondary"><span data-i18n="cancel">Cancel</span></button>
+              <button type="button" id="btn-item-save" class="btn btn-primary"><span data-i18n="addItem">Add medicine</span></button>
+            </div>
+          </section>
+          <section id="csv-preview" class="card" hidden aria-labelledby="csv-title">
+            <h2 id="csv-title" class="card-title" data-i18n="csvTitle">Purchase list</h2>
+            <p id="csv-summary" class="hint"></p>
+            <ul id="csv-rows" class="rows"></ul>
+            <div class="action-row">
+              <button type="button" id="btn-csv-cancel" class="btn btn-secondary"><span data-i18n="cancel">Cancel</span></button>
+              <button type="button" id="btn-csv-add" class="btn btn-primary"><span data-i18n="csvAddAll">Add all</span></button>
+            </div>
+          </section>
+          <div id="stock-list" class="list-box"></div>
+          <h2 class="section-title" data-i18n="purchasesToday">Stock in today</h2>
+          <div id="today-purchases" class="list-box"></div>
         </div>
 
-        <!-- "+ Add new medicine" form -->
-        <div id="item-form-wrap" class="card" hidden>
-          <h3 class="card-title" data-i18n="newItemTitle">New medicine</h3>
-          <div id="item-form"></div>
-          <div class="bill-actions">
-            <button type="button" id="btn-item-cancel" class="btn btn-ghost"><span data-i18n="cancel">Cancel</span></button>
-            <button type="button" id="btn-item-save" class="btn btn-primary"><span data-i18n="addItem">Add medicine</span></button>
+        <!-- Pane: voice sheet (spoken purchase rows → Excel / stock) -->
+        <div id="stock-pane-sheet" class="pane" hidden>
+          <div class="sheet-head">
+            <label class="visually-hidden" for="sheet-title" data-i18n="sheetTitleLabel">Sheet title</label>
+            <input id="sheet-title" class="sheet-title" type="text" maxlength="80">
+            <span id="sheet-status" class="badge badge-ok" hidden data-i18n="addedToStockTag">Added to stock</span>
+          </div>
+          <label class="field"><span class="field-label" data-i18n="supplierLabel">Supplier</span>
+            <input id="sheet-supplier" type="text" maxlength="80"></label>
+          <div id="sheet-questions" class="questions" aria-live="polite"></div>
+          <div id="sheet-empty"></div>
+          <div id="sheet-scroll" hidden></div>
+          <div class="tool-row">
+            <button type="button" id="btn-sheet-xlsx" class="btn btn-primary"><span data-i18n="downloadExcel">Download Excel</span></button>
+            <button type="button" id="btn-sheet-csv" class="btn btn-secondary"><span data-i18n="csv">CSV</span></button>
+            <a id="btn-sheet-wa" class="btn btn-secondary" href="#" target="_blank" rel="noopener"><span data-i18n="shareWhatsappShort">WhatsApp</span></a>
+            <button type="button" id="btn-sheet-stock" class="btn btn-secondary"><span data-i18n="addToStock">Add to stock</span></button>
+            <button type="button" id="btn-sheet-new" class="btn btn-text"><span data-i18n="newSheet">New sheet</span></button>
           </div>
         </div>
-
-        <!-- CSV purchase list preview -->
-        <div id="csv-preview" class="card" hidden>
-          <h3 class="card-title" data-i18n="csvTitle">Purchase list</h3>
-          <p id="csv-summary" class="item-meta"></p>
-          <ul id="csv-rows" class="list"></ul>
-          <div class="bill-actions">
-            <button type="button" id="btn-csv-cancel" class="btn btn-ghost"><span data-i18n="cancel">Cancel</span></button>
-            <button type="button" id="btn-csv-add" class="btn btn-primary"><span data-i18n="csvAddAll">Add all</span></button>
-          </div>
-        </div>
-
-        <ul id="stock-list" class="list"></ul>
       </section>
 
-      <!-- ============ Today view ============ -->
+      <!-- ============ 3. Alerts: expiry, out of stock, returns per supplier, to order, price changes ============ -->
+      <section id="view-alerts" class="view" aria-labelledby="tab-alerts" hidden>
+        <div id="alerts-summary" class="chips"></div>
+        <div id="alerts-body" class="alerts-body"></div>
+        <button type="button" id="btn-alerts-share" class="btn btn-secondary btn-block"><span data-i18n="cmd_expiryShare">Expiry report on WhatsApp</span></button>
+      </section>
+
+      <!-- ============ 4. Today: sales summary, sales list (undo / bill), daily export, Settings ============ -->
       <section id="view-today" class="view" aria-labelledby="tab-today" hidden>
-        <!-- Shown until the shop details are saved (with a dot on the Today tab) -->
-        <div id="shop-note" class="card shop-note" hidden>
-          <p class="shop-note-title" data-i18n="shopChip">Add shop details</p>
-          <p class="shop-note-text" data-i18n="shopNoteBody">Your shop name, address and GSTIN are printed on every bill.</p>
-          <button type="button" id="btn-shop-settings" class="btn btn-outline"><span data-i18n="openSettings">Settings</span></button>
+        <div id="shop-note" class="notice notice-low shop-note" hidden>
+          <p class="strong" data-i18n="shopChip">Add shop details</p>
+          <p data-i18n="shopNoteBody">Your shop name, address and GSTIN are printed on every bill.</p>
+          <button type="button" id="btn-shop-settings" class="btn btn-secondary btn-sm"><span data-i18n="openSettings">Settings</span></button>
         </div>
-        <h2 class="view-title" data-i18n="todayTitle">Today's sales</h2>
-        <p id="today-split" class="today-split"></p>
         <div class="stats">
-          <div class="stat">
-            <span class="stat-label" data-i18n="todayTotal">Total sales</span>
-            <strong id="today-total" class="stat-value">₹0.00</strong>
-          </div>
-          <div class="stat">
-            <span class="stat-label" data-i18n="todayCount">Bills</span>
-            <strong id="today-count" class="stat-value">0</strong>
-          </div>
+          <div class="stat"><span class="stat-label" data-i18n="todayTotal">Total sales</span><strong id="today-total" class="stat-value">₹0.00</strong></div>
+          <div class="stat"><span class="stat-label" data-i18n="todayCount">Bills</span><strong id="today-count" class="stat-value">0</strong></div>
         </div>
-        <ul id="today-list" class="list"></ul>
-        <div class="reorder-head">
-          <h3 class="card-title" data-i18n="toOrderTitle">To order</h3>
-          <button type="button" id="btn-reorder-clear" class="link-btn" hidden><span data-i18n="clearList">Clear</span></button>
-        </div>
-        <ul id="reorder-list" class="list"></ul>
-        <h3 class="card-title" data-i18n="purchasesToday">Stock in today</h3>
-        <ul id="today-purchases" class="list"></ul>
-        <div class="reset-row">
-          <button type="button" id="btn-reset" class="btn btn-danger-outline">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg>
-            <span data-i18n="reset">Reset demo data</span>
-          </button>
-          <span class="demo-note" data-i18n="demoNote">Demo data</span>
-        </div>
-
-        <!-- Shop settings: printed on every bill -->
-        <div id="settings-card" class="card settings-card">
-          <h3 class="card-title" data-i18n="settingsTitle">Shop settings</h3>
-          <button type="button" id="btn-demo-shop" class="btn btn-outline"><span data-i18n="demoShop">Load demo shop details</span></button>
-          <div class="form-grid">
-            <label class="field field-wide"><span class="field-label" data-i18n="setShopName">Shop name</span>
-              <input id="set-shopName" type="text" maxlength="60" autocomplete="organization"></label>
-            <label class="field field-wide"><span class="field-label" data-i18n="setAddress">Address</span>
-              <input id="set-address" type="text" maxlength="200" autocomplete="street-address"></label>
-            <label class="field"><span class="field-label" data-i18n="setPhone">Phone</span>
-              <input id="set-phone" type="tel" maxlength="20" autocomplete="tel"></label>
-            <label class="field"><span class="field-label" data-i18n="setDl">Drug licence no.</span>
-              <input id="set-drugLicenceNo" type="text" maxlength="60"></label>
-            <label class="field"><span class="field-label" data-i18n="setGstin">GSTIN (15 characters)</span>
-              <input id="set-gstin" type="text" maxlength="15" autocapitalize="characters"></label>
-            <label class="field"><span class="field-label" data-i18n="setUpi">UPI ID</span>
-              <input id="set-upiId" type="text" maxlength="60" placeholder="shop@okaxis"></label>
-            <label class="field"><span class="field-label" data-i18n="setDefaultGst">Default GST %</span>
-              <select id="set-defaultGstRate"><option value="0">0%</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select></label>
-            <label class="field"><span class="field-label" data-i18n="setPaper">Paper</span>
-              <select id="set-paper"><option value="A5">A5</option><option value="80mm">80 mm</option></select></label>
-          </div>
-          <p class="item-meta" data-i18n="gstNote">Check GST rates with your accountant.</p>
-          <!-- Speech language: follows the UI language unless changed here (kept on this device) -->
-          <label class="field speech-field"><span class="field-label" data-i18n="speechLangLabel">Speech language</span>
-            <select id="speech-lang">
-              <option value="" data-i18n="speechAuto">Automatic (follows language)</option>
-              <option value="hi-IN">हिंदी (hi-IN)</option>
-              <option value="en-IN">English (en-IN)</option>
-            </select></label>
-          <!-- Voice replies (kept on this device) -->
-          <fieldset class="voice-set">
-            <legend class="field-label" data-i18n="voiceReplies">Voice replies</legend>
-            <label class="radio-row"><input type="radio" name="voice-mode" value="normal">
-              <span><strong>🔊 <span data-i18n="mode_normal">Normal</span></strong><small data-i18n="modeHint_normal">Every reply is spoken.</small></span></label>
-            <label class="radio-row"><input type="radio" name="voice-mode" value="discreet">
-              <span><strong>🤫 <span data-i18n="mode_discreet">Discreet</span></strong><small data-i18n="modeHint_discreet">Expiry, udhaar, stock, sales and customer names only on screen.</small></span></label>
-            <label class="radio-row"><input type="radio" name="voice-mode" value="silent">
-              <span><strong>🔇 <span data-i18n="mode_silent">Silent</span></strong><small data-i18n="modeHint_silent">Nothing is spoken; a beep for actions and warnings.</small></span></label>
-            <label class="check-row-set"><input type="checkbox" id="set-beep" checked> <span data-i18n="beepOnActions">Beep on actions</span></label>
-          </fieldset>
-          <!-- Counter and mic (kept on this device) -->
-          <fieldset class="voice-set">
-            <legend class="field-label" data-i18n="mainScreenLabel">Main screen</legend>
-            <label class="radio-row"><input type="radio" name="main-screen" value="counter">
-              <span><strong data-i18n="mainCounter">Kitna hua? (calculator)</strong><small data-i18n="mainCounterHint">Sales save themselves as quick sales.</small></span></label>
-            <label class="radio-row"><input type="radio" name="main-screen" value="bill">
-              <span><strong data-i18n="mainBill">Bill</strong><small data-i18n="mainBillHint">Every sale is a customer bill.</small></span></label>
-            <div class="form-grid">
-              <label class="field"><span class="field-label" data-i18n="autoSaveLabel">Auto-save after</span>
-                <select id="set-autosave"><option value="30">30 s</option><option value="60">60 s</option><option value="90">90 s</option><option value="120">120 s</option></select></label>
-              <label class="field"><span class="field-label" data-i18n="roundLabel">Round total</span>
-                <select id="set-round"><option value="none" data-i18n="roundNone">No rounding</option><option value="1">₹1</option><option value="5">₹5</option><option value="10">₹10</option></select></label>
-            </div>
-          </fieldset>
-          <fieldset class="voice-set">
-            <legend class="field-label" data-i18n="micModeLabel">Mic</legend>
-            <label class="radio-row"><input type="radio" name="mic-mode" value="tap">
-              <span><strong data-i18n="micTap">Tap on / off</strong><small data-i18n="micTapHint">Tap to start, tap again to stop; it also stops by itself.</small></span></label>
-            <label class="radio-row"><input type="radio" name="mic-mode" value="hold">
-              <span><strong data-i18n="micHold">Hold to talk</strong><small data-i18n="micHoldHint">Listens only while you hold the mic.</small></span></label>
-            <div class="form-grid">
-              <label class="field"><span class="field-label" data-i18n="micSilenceLabel">Stop after silence</span>
-                <select id="set-mic-silence"><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option></select></label>
-              <label class="field"><span class="field-label" data-i18n="micLimitLabel">Listen at most</span>
-                <select id="set-mic-limit"><option value="30">30 s</option><option value="60">60 s</option><option value="90">90 s</option></select></label>
-            </div>
-          </fieldset>
-          <p class="item-meta listen-note">🎙️ <span data-i18n="listenNote">Pharmi listens only after you tap the mic, and stops by itself after a short silence.</span></p>
-          <button type="button" id="btn-settings-save" class="btn btn-primary"><span data-i18n="saveSettings">Save settings</span></button>
-        </div>
-      </section>
-
-      <!-- ============ Sheet view: spoken purchase list -> Excel / stock ============ -->
-      <section id="view-sheet" class="view" aria-labelledby="tab-sheet" hidden>
-        <div class="sheet-head">
-          <label class="visually-hidden" for="sheet-title" data-i18n="sheetTitleLabel">Sheet title</label>
-          <input id="sheet-title" class="sheet-title" type="text" maxlength="80">
-          <span id="sheet-status" class="sheet-status" hidden data-i18n="addedToStockTag">Added to stock</span>
-        </div>
-        <label class="field sheet-supplier"><span class="field-label" data-i18n="supplierLabel">Supplier</span>
-          <input id="sheet-supplier" type="text" maxlength="80"></label>
-        <div id="sheet-questions" class="questions" aria-live="polite"></div>
-        <div id="sheet-empty" class="sheet-empty">
-          <p class="empty-title" data-i18n="sheetEmptyTitle">Hold the mic and say one item at a time</p>
-          <p class="empty-example" data-i18n="sheetEmptyExample">e.g. Telma 40, Glenmark, batch T234, expiry March 2028, bees patte, MRP 180, rate 120</p>
-        </div>
-        <!-- Wide table: scrolls sideways; # and Medicine stay in view -->
-        <div id="sheet-scroll" class="sheet-scroll" hidden>
-          <table id="sheet-table" class="sheet-table">
-            <thead><tr id="sheet-head-row"></tr></thead>
-            <tbody id="sheet-rows"></tbody>
-            <tfoot id="sheet-foot"></tfoot>
-          </table>
-        </div>
-        <div class="sheet-actions">
-          <button type="button" id="btn-sheet-xlsx" class="btn btn-primary">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></svg>
-            <span data-i18n="downloadExcel">Download Excel</span>
-          </button>
-          <button type="button" id="btn-sheet-csv" class="btn btn-outline"><span data-i18n="csv">CSV</span></button>
-          <a id="btn-sheet-wa" class="btn btn-outline" href="#" target="_blank" rel="noopener">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1z"/></svg>
-            <span data-i18n="shareWhatsappShort">WhatsApp</span>
-          </a>
-          <button type="button" id="btn-sheet-stock" class="btn btn-outline">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM12 8v8M8 12h8"/></svg>
-            <span data-i18n="addToStock">Add to stock</span>
-          </button>
-          <button type="button" id="btn-sheet-new" class="link-btn"><span data-i18n="newSheet">New sheet</span></button>
-        </div>
+        <p id="today-split" class="hint"></p>
+        <button type="button" id="btn-export-day" class="btn btn-secondary btn-block"><span data-i18n="exportDay">Download today's sales (CSV)</span></button>
+        <h2 class="section-title" data-i18n="todayTitle">Today's sales</h2>
+        <div id="today-list" class="list-box"></div>
+        <div id="settings-root"></div>
       </section>
     </main>
 
-    <!-- ============ Bottom dock: typing line, caption, mic (every tab: voice works everywhere) + tab bar ============ -->
+    <!-- ============ Mic dock: the same on every tab (caption, ?, mic, keyboard), then the 4 tabs ============ -->
     <div id="app-dock" class="app-dock">
-      <!-- Typing fallback: opened with the keyboard button next to the mic -->
       <form id="type-form" class="type-row" autocomplete="off" hidden>
         <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type your order</label>
-        <input id="type-input" type="text" inputmode="text" enterkeyhint="send"
-               placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
-        <button type="submit" id="type-add" class="btn btn-primary">
-          <span data-i18n="add">Add</span>
-        </button>
+        <input id="type-input" type="text" inputmode="text" enterkeyhint="send" placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
+        <button type="submit" id="type-add" class="btn btn-primary"><span data-i18n="add">Add</span></button>
       </form>
-
       <div class="mic-dock">
-        <!-- What was heard + the app's reply: a slim bubble right above the mic, fades after 6 s -->
         <div id="caption" class="caption" aria-live="polite" hidden>
           <p id="heard" class="heard" data-i18n="heardEmpty">…</p>
           <p id="reply" class="reply"></p>
         </div>
         <div class="mic-row">
-          <!-- "?": every voice command (tap one to run it) -->
-          <button type="button" id="btn-help" class="kbd-btn help-btn" aria-label="Voice commands" data-i18n-aria="helpTitle">?</button>
-          <!-- Mic: hold to speak -->
+          <button type="button" id="btn-help" class="icon-btn help-btn" aria-label="Voice commands" data-i18n-aria="helpTitle">?</button>
           <span class="mic-wrap">
-            <!-- Thin ring: time left until the listening limit -->
             <svg id="mic-ring" class="mic-ring" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="35"/></svg>
             <button type="button" id="mic" class="mic" aria-label="Tap to speak" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
             </button>
           </span>
-          <button type="button" id="btn-keyboard" class="kbd-btn" aria-expanded="false" aria-controls="type-form"
-                  aria-label="Type instead" data-i18n-aria="typeToggle">
+          <button type="button" id="btn-keyboard" class="icon-btn" aria-expanded="false" aria-controls="type-form" aria-label="Type instead" data-i18n-aria="typeToggle">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M6.5 14h11"/></svg>
           </button>
         </div>
         <p id="mic-label" class="mic-label">Tap to speak</p>
       </div>
-
       <nav class="bottom-nav" aria-label="Main">
-        <button type="button" id="tab-bill" data-view="bill" aria-current="page">
+        <button type="button" id="tab-counter" data-view="counter" aria-current="page">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3"/></svg>
-          <span id="tab-bill-label">Total</span>
+          <span id="tab-counter-label" data-i18n="tabCounterShort">Counter</span>
         </button>
         <button type="button" id="tab-stock" data-view="stock">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5L12 12l8.5-4.5M12 12v9"/></svg>
           <span data-i18n="tabStock">Stock</span>
+        </button>
+        <button type="button" id="tab-alerts" data-view="alerts">
+          <span class="tab-icon">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg>
+            <span id="alerts-badge" class="tab-badge" hidden>0</span>
+          </span>
+          <span data-i18n="tabAlerts">Alerts</span>
         </button>
         <button type="button" id="tab-today" data-view="today">
           <span class="tab-icon">
@@ -502,60 +308,62 @@
           </span>
           <span data-i18n="tabToday">Today</span>
         </button>
-        <button type="button" id="tab-sheet" data-view="sheet">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9 4.5v15"/></svg>
-          <span data-i18n="tabSheet">Sheet</span>
-        </button>
       </nav>
     </div>
 
-    <!-- Status line for errors and short messages (inside the shell, above the dock) -->
+    <!-- ============ Overlays ============ -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-    <!-- Sheets that slide up: voice commands, alerts, WhatsApp button -->
-    <div id="modal-backdrop" class="modal-backdrop" hidden></div>
-    <section id="help-sheet" class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
-      <div class="modal-head">
+    <div id="undo-toast" class="undo-toast" role="status" aria-live="polite" hidden></div>
+
+    <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
+    <section id="help-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+      <div class="sheet-head">
         <h2 id="help-title" data-i18n="helpTitle">Voice commands</h2>
-        <button type="button" class="modal-close" aria-label="Close" data-i18n-aria="close">×</button>
+        <button type="button" class="icon-btn sheet-close" aria-label="Close" data-i18n-aria="close">×</button>
       </div>
-      <p class="modal-hint" data-i18n="helpHint">Say any of these, or tap one.</p>
+      <p class="hint" data-i18n="helpHint">Say any of these, or tap one.</p>
       <div id="help-list" class="help-list"></div>
     </section>
-    <section id="alerts-sheet" class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="alerts-title" hidden>
-      <div class="modal-head">
-        <h2 id="alerts-title" data-i18n="alertsTitle">Alerts</h2>
-        <button type="button" class="modal-close" aria-label="Close" data-i18n-aria="close">×</button>
-      </div>
-      <div id="alerts-body" class="alerts-body"></div>
-      <button type="button" id="btn-alerts-share" class="btn btn-outline btn-block"><span data-i18n="cmd_expiryShare">Expiry report on WhatsApp</span></button>
-    </section>
-    <section id="share-sheet" class="modal-sheet share-sheet" role="dialog" aria-modal="true" aria-labelledby="share-title" hidden>
-      <div class="modal-head">
+    <section id="share-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="share-title" hidden>
+      <div class="sheet-head">
         <h2 id="share-title" data-i18n="pressButton">Press the button</h2>
-        <button type="button" class="modal-close" aria-label="Close" data-i18n-aria="close">×</button>
+        <button type="button" class="icon-btn sheet-close" aria-label="Close" data-i18n-aria="close">×</button>
       </div>
-      <a id="share-link" class="btn btn-primary btn-block share-big" href="#" target="_blank" rel="noopener">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19l-4 1z"/></svg>
-        <span data-i18n="sendWhatsapp">Send on WhatsApp</span>
-      </a>
+      <a id="share-link" class="btn btn-primary btn-block btn-xl" href="#" target="_blank" rel="noopener" data-autofocus><span data-i18n="sendWhatsapp">Send on WhatsApp</span></a>
+    </section>
+    <section id="confirm-sheet" class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text" hidden>
+      <div class="sheet-head">
+        <h2 id="confirm-title">Sure?</h2>
+        <button type="button" class="icon-btn sheet-close" aria-label="Close" data-i18n-aria="close">×</button>
+      </div>
+      <p id="confirm-text"></p>
+      <div class="action-row">
+        <button type="button" id="confirm-no" class="btn btn-secondary" data-autofocus><span data-i18n="cancel">Cancel</span></button>
+        <button type="button" id="confirm-yes" class="btn btn-danger"><span>Yes</span></button>
+      </div>
     </section>
 
-    <!-- After a quick sale is saved: "Saved ₹267 · Undo · Bill do" (10 s) -->
-    <div id="sale-toast" class="sale-toast" role="status" aria-live="polite" hidden></div>
+    <!-- Splash (every start: waits for the server) and the first-run cards (language, mic test, shop name) -->
+    <div id="splash" class="splash" role="status" aria-live="polite">
+      <div class="splash-box">
+        <img class="splash-logo" src="icon.svg" alt="" width="88" height="88">
+        <p class="splash-name">Pharmi</p>
+        <p class="splash-tag" data-i18n="splashTag">The chemist speaks, the bill is done.</p>
+        <p id="splash-morning" class="splash-morning" hidden></p>
+        <div id="splash-loading" class="splash-loading"><span class="spinner" aria-hidden="true"></span><span data-i18n="loadingMeds">Loading medicines…</span></div>
+        <div id="splash-error" class="splash-error" hidden>
+          <p data-i18n="serverDown">Server not reachable. Is Pharmi running? (docker compose up)</p>
+          <button type="button" id="btn-retry" class="btn btn-primary"><span data-i18n="retry">Retry</span></button>
+        </div>
+        <button type="button" id="btn-splash-go" class="btn btn-primary btn-lg" hidden><span data-i18n="splashGo">Start</span></button>
+      </div>
+    </div>
+    <div id="onboarding" class="onboarding" role="dialog" aria-modal="true" aria-labelledby="ob-title" hidden></div>
   </div>
 
-  <!-- Shown under the phone frame on wide screens only -->
   <p class="shell-caption" aria-hidden="true">Pharmi — voice billing for chemists</p>
 
-  <!-- What gets printed: filled by app.js just before window.print() -->
+  <!-- What gets printed: filled just before window.print() -->
   <div id="print-area" class="print-area" aria-hidden="true"></div>
-
-  <script src="/vendor/qrcode-generator.js"></script>
-  <script src="/parser.js"></script>
-  <script src="/voice.js"></script>
-  <script src="/mic.js"></script>
-  <script src="/counter.js"></script>
-  <script src="/ui.js"></script>
-  <script src="/app.js"></script>
 </body>
 </html>
