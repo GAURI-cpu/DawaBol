@@ -1,6 +1,7 @@
 {
-  "name": "Pharmi — voice billing for chemists",
+  "name": "Pharmi — the chemist's voice assistant",
   "short_name": "Pharmi",
+  "description": "Pharmi is a voice-first assistant for Indian chemist shops: it tracks stock and expiry from deliveries, checks prescriptions, totals every sale with or without a bill, and answers questions in Hindi, Hinglish and English.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#03120D",

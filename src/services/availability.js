@@ -59,7 +59,9 @@ function checkOne(x, now) {
   }
   const d = P.decide(results, input);
   if (d.status === 'ok') return { input, status: 'ok', availability: availabilityOf(d.item, now) };
-  return { input, status: d.status, options: (d.options || []).map(i => optionOf(i, now)) };
+  const out = { input, status: d.status, options: (d.options || []).map(i => optionOf(i, now)) };
+  if (d.unsure) out.unsure = true;   // a weak match: the best guess first, to confirm
+  return out;
 }
 
 module.exports = { availabilityOf, checkOne };

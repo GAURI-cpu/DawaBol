@@ -4,37 +4,77 @@
  */
 import { findCompany } from './fuzzy.js';
 import { anyNumber, isNameCandidate, latin, titleName, wordForms } from './shop.js';
-import { COMMANDS, FILLER_WORDS, NUMBER_VALUES, NUMBER_WORDS, ORDINALS, SPLIT_WORDS, UNIT_WORDS, isDigits, isNameWord, normalize } from './text.js';
+import { COMMANDS, FILLER_WORDS, NUMBER_VALUES, NUMBER_WORDS, ORDER_NOISE, ORDINALS, SPLIT_WORDS, UNIT_WORDS, isDigits, isNameWord, isOrderNameWord, normalize } from './text.js';
 
 /* ---------------------------------------------------------------- *
  * 2. split
  * ---------------------------------------------------------------- */
 
-// Break an order into one list of words per medicine.
-// Splits on , ; . and words like "aur", and also right after a unit word
-// ("dolo 650 do patta pan d ek strip" -> two medicines).
-export function split(text) {
+// A strength said after the quantity: "dolo do patte 650", "dolo do patte chhe sau pachaas" (already "650").
+const isStrengthNumber = w => /^\d{2,4}(\.\d+)?$/.test(w) && parseFloat(w) >= 10;
+// A segment's strength: a number that is not a quantity before a unit ("5 goli") or a leading count ("2 dolo").
+function hasStrength(words) {
+  return words.some((w, i) => isDigits(w) && !(words[i + 1] in UNIT_WORDS) && !(i === 0 && parseFloat(w) <= 50 && isNameWord(words[1])));
+}
+// Name + quantity word: the item is complete, so a new medicine-like word starts the next one.
+const isQtyWord = w => w in NUMBER_WORDS;
+const isComplete = words => words.some(isOrderNameWord) && words.some(isQtyWord);
+
+// Break an order into pieces, one per medicine, in the order they were said: [{ words, named }].
+// Splits on , ; . and words like "aur"; right after a unit word ("dolo 650 do patta pan d ek strip");
+// and in run-on speech when a new medicine-like word starts after a complete item (name + quantity):
+// "dolo do patte 650 pan d ek azee teen" -> dolo do patte 650 | pan d ek | azee teen.
+// A strength said after the unit ("dolo do patte 650") goes back to its medicine. A piece with no name
+// ("do patte") joins the next piece ("do patte dolo 650"); one left over at the end has named: false.
+export function splitPieces(text) {
   const words = normalize(text).split(' ').filter(Boolean);
   const pieces = [];
   let cur = [];
-  const close = () => { if (cur.length) pieces.push(cur); cur = []; };
-  for (const w of words) {
-    if (w === ',' || w === ';' || w === '.' || SPLIT_WORDS.has(w)) { close(); continue; }
+  const close = byUnit => { if (cur.length) pieces.push({ words: cur, byUnit }); cur = []; };
+  words.forEach((w, k) => {
+    if (w === ',' || w === ';' || w === '.' || SPLIT_WORDS.has(w)) { close(false); return; }
+    // (Never inside a dosage: "din mein teen baar khane ke baad" is one phrase.)
+    if (cur.length && isComplete(cur) && isOrderNameWord(w) && !isDoseCue(words, k) && !findCompanyAt(words, k) &&
+        !cur.some((x, j) => isDoseCue(cur, j))) {
+      // "do dolo teen crocin": a second quantity word right before the new name belongs to it.
+      const moved = cur.filter(isQtyWord).length >= 2 && isQtyWord(cur[cur.length - 1]) ? [cur.pop()] : [];
+      close(false);
+      cur = moved;
+    }
     cur.push(w);
-    if (w in UNIT_WORDS) close();
-  }
-  close();
+    if (w in UNIT_WORDS) close(true);
+  });
+  close(false);
 
-  // A piece like "do patta" (quantity said before the name) has no name words:
-  // join it to the following piece instead of losing it.
-  const segments = [];
+  // "dolo do patte | 650 pan d ek": the strength said after the unit belongs to the medicine before it,
+  // when that one has no strength yet and the number is not itself a quantity ("... | 10 goli").
+  for (let i = 1; i < pieces.length; i++) {
+    const prev = pieces[i - 1], piece = pieces[i];
+    if (!prev.byUnit || !prev.words.some(isOrderNameWord) || hasStrength(prev.words)) continue;
+    if (isStrengthNumber(piece.words[0]) && !(piece.words[1] in UNIT_WORDS)) prev.words.push(piece.words.shift());
+  }
+
+  const out = [];
   let carry = [];
   for (const piece of pieces) {
-    const words = carry.concat(piece);
-    if (words.some(isNameWord)) { segments.push(words); carry = []; }
-    else carry = words;
+    if (!piece.words.length) continue;
+    const joined = carry.concat(piece.words);
+    if (joined.some(isNameWord)) { out.push({ words: joined, named: true }); carry = []; }
+    else carry = joined;
   }
-  return segments;   // leftover words with no name are dropped
+  if (carry.length) out.push({ words: carry, named: false });
+  return out;
+}
+
+// Is a company name ("Cipla wala") starting at words[k]? It is part of the item before it.
+function findCompanyAt(words, k) {
+  const found = findCompany(words.slice(k, k + 4), 'order');
+  return !!found && found.start === 0;
+}
+
+// The medicines' word lists only (pieces with a name), as before.
+export function split(text) {
+  return splitPieces(text).filter(p => p.named).map(p => p.words);
 }
 
 /* ---------------------------------------------------------------- *
@@ -61,6 +101,10 @@ export function readSegment(tokens) {
       if (!unit) unit = UNIT_WORDS[w];
     } else if (w in NUMBER_WORDS) {
       if (qty === null) qty = NUMBER_WORDS[w];               // first number word is the quantity
+    } else if (NUMBER_VALUES[w] !== undefined) {
+      if (qty === null) qty = NUMBER_VALUES[w];              // "tees": a number, never part of the name
+    } else if (ORDER_NOISE.has(w)) {
+      // "sir", "jaldi", "bhi": not part of the name
     } else if (isDigits(w)) {
       const n = parseFloat(w);
       const beforeUnit = next in UNIT_WORDS;                    // "5 goli"
@@ -89,18 +133,46 @@ export function readSegment(tokens) {
 // ("Dolo 650 do patta, din mein teen baar khane ke baad paanch din") is attached to that item
 // as seg.dosage and never becomes a bill line of its own.
 export function parse(text) {
+  return parseOrder(text).filter(seg => !seg.needName);
+}
+
+// Fewer letters than this in the spoken name is "almost nothing": never matched.
+export const MIN_NAME_LETTERS = 3;
+
+// Like parse(), but a medicine whose name part is empty, shorter than 3 letters, or only number / unit /
+// filler words ("do patte", "teen strip", "ek") is kept as { needName: true, qty, unit, raw }: it is never
+// matched, and the app asks "Kaunsi dawai? (quantity: 2 patte)" keeping the quantity for the answer.
+export function parseOrder(text) {
   const out = [];
-  for (const tokens of split(markDosePattern(latin(text)))) {
-    const [orderPart, dosePart] = splitDosage(tokens);
+  for (const piece of splitPieces(markDosePattern(latin(text)))) {
+    const [orderPart, dosePart] = splitDosage(piece.words);
     if (!orderPart.some(isNameWord)) {                  // only a dosage: it belongs to the item before
       if (dosePart.length && out.length) addDose(out[out.length - 1], dosePart);
+      else if (orderPart.some(w => isDigits(w) || NUMBER_VALUES[w] !== undefined || w === 'aadha' || w === 'adha' || w === 'half')) {
+        const q = nameless(orderPart);                  // "do patte": a quantity with no medicine
+        const prev = out[out.length - 1];
+        // "Dolo 650, do patte": after a pause, the quantity of the medicine just said (it had none).
+        if (prev && !prev.needName && prev.qtyMissing && !q.qtyMissing) Object.assign(prev, { qty: q.qty, unit: q.unit, qtyMissing: false });
+        else out.push(q);
+      }
       continue;
     }
     const seg = readSegment(orderPart);
     if (dosePart.length) addDose(seg, dosePart);
+    const letters = seg.spokenName.replace(/[^a-z]/g, '').length;
+    if (!seg.company && letters < MIN_NAME_LETTERS) {
+      if (!seg.qtyMissing || seg.spokenName || seg.strength) out.push(Object.assign(seg, { needName: true, spokenName: '' }));
+      continue;
+    }
     out.push(seg);
   }
   return out;
+}
+
+// A quantity said with no medicine ("do patte", "teen strip").
+function nameless(words) {
+  const seg = readSegment(words);
+  return Object.assign(seg, { needName: true, spokenName: '' });
 }
 
 /* ---------------------------------------------------------------- *
@@ -329,33 +401,66 @@ export function detectCommand(text) {
 //   choose   -> two or more almost equal matches, ask which one
 //   notfound -> nothing close enough, show the nearest few
 // `segment` (from readSegment) is accepted so later rules can use qty/unit.
+//
+// Safety first: a medicine is added without a question only when the spoken name itself matched
+// well (base >= SURE_MATCH, and score >= SURE_MATCH with the strength). A weaker match, a prefix
+// guess ("dol") or a strength that differs comes back as { status: 'choose', unsure: true } with the
+// best guess first: the app asks "Dolo 650 — yahi?" and adds it only on "haan" or a tap.
+// Candidates are ranked by score + prior (what the shop really sells, from /api/match); the prior
+// orders and separates similar names but never makes a weak match sure.
+export const MATCH_MIN = 0.62;
+export const SURE_MATCH = 0.8;
+export const rankOf = c => (c.learned ? 10 : 0) + c.score + (c.prior || 0);
 export function decide(candidates, segment) {
   const list = (Array.isArray(candidates) ? candidates : (candidates && candidates.results) || [])
-    .slice().sort((a, b) => (b.learned ? 1 : 0) - (a.learned ? 1 : 0) || b.score - a.score);
+    .slice().sort((a, b) => rankOf(b) - rankOf(a));
   if (!list.length) return { status: 'notfound', options: [] };
 
-  const best = list[0];
-  if (best.learned) return { status: 'ok', item: best.item };
-  if (best.score < 0.62) return { status: 'notfound', options: list.slice(0, 3).map(c => c.item) };
+  if (list[0].learned) return { status: 'ok', item: list[0].item };
+  const good = list.filter(c => c.score >= MATCH_MIN);
+  if (!good.length) return { status: 'notfound', options: list.slice(0, 3).map(c => c.item) };
 
-  const close = list.filter(c => c.score >= 0.62 && best.score - c.score <= 0.06 + 1e-9);
+  const best = good[0];
+  const close = good.filter(c => rankOf(best) - rankOf(c) <= 0.06 + 1e-9);
   const strength = segment && segment.strength ? String(segment.strength) : '';
   const hasStrength = c => strength && String(c.item.strength || '') === strength;
+  const sure = c => c.score >= SURE_MATCH && (c.base === undefined ? c.score : c.base) >= SURE_MATCH;
+  const unsure = first => ({ status: 'choose', unsure: true,
+    options: [first].concat(good.filter(c => c !== first)).slice(0, 3).map(c => c.item) });
 
   // The chemist said a strength and exactly one good candidate has it: take it, no question.
   if (strength) {
-    const same = list.filter(c => c.score >= 0.62 && hasStrength(c));
-    if (same.length === 1 && close.includes(same[0])) return { status: 'ok', item: same[0].item };
+    const same = good.filter(hasStrength);
+    if (same.length === 1 && close.includes(same[0])) return sure(same[0]) ? { status: 'ok', item: same[0].item } : unsure(same[0]);
   }
 
   if (close.length >= 2) {
-    // Options that match the spoken strength first, then tablets/capsules, then by score.
+    // Options that match the spoken strength first, then tablets/capsules, then by rank.
     const oral = c => (c.item.form === 'tablet' || c.item.form === 'capsule' ? 1 : 0);
     const sorted = close.slice().sort((a, b) =>
-      (hasStrength(b) ? 1 : 0) - (hasStrength(a) ? 1 : 0) || oral(b) - oral(a) || b.score - a.score);
+      (hasStrength(b) ? 1 : 0) - (hasStrength(a) ? 1 : 0) || oral(b) - oral(a) || rankOf(b) - rankOf(a));
     return { status: 'choose', options: sorted.slice(0, 3).map(c => c.item) };
   }
-  return { status: 'ok', item: best.item };
+  // "dol": an exact match for a rare brand (Dol 80) that is also the start of one the shop sells or a
+  // common counter brand (Dolo 650) — the chemist may have dropped a letter: ask, never pick silently.
+  const rival = good.find(c => c !== best && c.prefix && (c.prior || 0) > (best.prior || 0));
+  if (rival) return { status: 'choose', unsure: true,
+    options: [best, rival].concat(good.filter(c => c !== best && c !== rival)).slice(0, 3).map(c => c.item) };
+  return sure(best) ? { status: 'ok', item: best.item } : unsure(best);
+}
+
+// How sure one spoken medicine's match is, 0..1 (used to compare readings of the same speech).
+export function matchConfidence(candidates, segment) {
+  if (!segment || segment.needName) return 0.2;
+  if (!segment.spokenName) return segment.company ? 0.5 : 0.2;
+  const list = (Array.isArray(candidates) ? candidates : []).slice().sort((a, b) => rankOf(b) - rankOf(a));
+  if (!list.length) return 0;
+  if (list[0].learned) return 1;
+  const d = decide(list, segment);
+  const top = Math.min(1, Math.max(...list.map(c => Math.min(c.score, c.base === undefined ? c.score : c.base + 0.15))));
+  const conf = d.status === 'ok' ? top : d.status === 'choose' ? top * (d.unsure ? 0.8 : 0.9) : top * 0.5;
+  // A quantity heard and a medicine the shop sells make a reading more plausible.
+  return conf + (segment.qtyMissing ? 0 : 0.06) + 0.5 * (list[0].prior || 0);
 }
 
 /* ---------------------------------------------------------------- *

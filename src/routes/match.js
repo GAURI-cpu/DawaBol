@@ -4,7 +4,7 @@
 'use strict';
 const { store, scheduleSave } = require('../db/store');
 const P = require('../services/parser');
-const { hasItem, match } = require('../services/matching');
+const { hasItem, knownBrandWords, match } = require('../services/matching');
 const { checkOne } = require('../services/availability');
 const { readJson } = require('../http/body');
 const { sendJson } = require('../http/router');
@@ -18,6 +18,21 @@ function register(r) {
     const strength = cleanStrength(query.get('strength'));
     return { q, strength, results: match(q, strength) };
   });
+
+  // POST /api/match/batch { queries: [{ q, strength }] } — several spoken names at once (scoring speech
+  // alternatives and re-splits of one utterance). results[k] is what GET /api/match gives for queries[k].
+  r.post('/api/match/batch', async ({ req }) => {
+    const queries = list(await readJson(req), 'queries', 40);
+    return {
+      results: queries.map(x => {
+        const q = x && typeof x.q === 'string' ? x.q.trim().slice(0, 80) : '';
+        return q ? match(q, cleanStrength(x.strength)) : [];
+      })
+    };
+  });
+
+  // GET /api/match/words — brand words for re-splitting run-together speech ("dolodo" -> "dolo do")
+  r.get('/api/match/words', () => ({ words: knownBrandWords() }));
 
   // GET/POST /api/aliases — teach "what the shopkeeper says" -> medicine id
   r.get('/api/aliases', () => store.db.aliases);

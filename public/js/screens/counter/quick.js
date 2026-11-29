@@ -5,20 +5,23 @@
 import * as C from '../../state/counter.js';
 import { getLang, t } from '../../i18n/index.js';
 import { resetBill } from './flow.js';
-import { clearInsights, finishReply, spokenPrompt, warningText } from './order.js';
+import { clearInsights, finishReply, warningText } from './order.js';
 import { render } from './render.js';
 import { withUndo } from './undo.js';
 import { showSavedPill } from '../panel.js';
 import { api } from '../../services/api.js';
 import { addLine, lineAmount, packsNeeded, removeLine } from '../../state/bill.js';
 import { pref } from '../../state/prefs.js';
+import { clearSaleScreen, createNextCustomer, restoreSale, snapshotSale } from '../../state/sale.js';
 import { emit, sheetActive, state, ui } from '../../state/store.js';
 import { Chip, EmptyState, fill, hideUndo, showToast, showUndo } from '../../ui/components/index.js';
 import { $, button, clear, el, enqueue } from '../../ui/dom.js';
 import { displayName, formatQty, money, shortName } from '../../ui/format.js';
 import { setView } from '../../ui/shell.js';
-import { feedback } from '../../voice/commands.js';
-import { say } from '../../voice/reply.js';
+import { confirmCtl, feedback } from '../../voice/commands.js';
+import { say, stopSpeaking } from '../../voice/reply.js';
+import { setCustomer } from './people.js';
+import { setDoctor } from './checkout.js';
 
 // The counter is the main screen unless Settings say "Bill"; a "Bill do" conversion uses the bill screens.
 export const counterActive = () => pref('mainScreen') !== 'bill' && !sheetActive() && !state.saved &&
@@ -102,7 +105,8 @@ export function renderCounter() {
   empty.hidden = state.lines.length > 0;
   if (!empty.firstChild) fill(empty, EmptyState({ icon: 'mic', title: t('counterHint') }));
   else empty.querySelector('.empty-title').textContent = t('counterHint');
-  $('btn-counter-next').disabled = !state.lines.length;
+  // Next customer also clears a counter that has only a question or a caption left on it.
+  $('btn-counter-next').disabled = !state.lines.length && !state.questions.length && !hasCaption();
   $('btn-counter-bill').disabled = !state.lines.length;
 }
 
@@ -124,18 +128,48 @@ export async function loadTopSellers() {
   });
 }
 
-// "Agla" / "next" / "ho gaya" / the "Agla customer" button: save this sale now.
+const hasCaption = () => { const h = $('heard'), r = $('reply'); return !!((h && h.dataset && h.dataset.filled === '1') || (r && r.textContent)); };
+
+// The whole counter back to an empty sale: lines, questions (with their Skip cards), a waiting "haan?",
+// the caption and "You said", the total, discount / customer / doctor, open rows. Nothing more is said.
+export function resetCounter() {
+  stopSpeaking();
+  confirmCtl.cancel();
+  resetBill();
+  clearSaleScreen(document);
+  lastLinesKey = '';
+}
+
+// "Agla" / "next" / "ho gaya" / the "Next customer" button: a sale with lines is saved once as a quick sale
+// (a question left open is skipped with its item), then the counter is reset; an empty counter is only reset.
+const nextCtl = createNextCustomer({
+  stopSpeech: () => stopSpeaking(),
+  hasLines: () => state.lines.length > 0,
+  blocked: () => (expiredLines().length ? 'expired' : null),
+  // An automatic save already running finishes first; then this sale (if any lines are left) is saved.
+  save: async () => {
+    if (saveInFlight) await saveInFlight;
+    return state.lines.length ? saveQuick({ skipPending: true, reason: 'next' }) : false;
+  },
+  reset: () => resetCounter()
+});
 export async function counterNext() {
-  if (!state.lines.length) { render(); return say(t('counterNothing')); }
-  if (state.questions.length) { render(); return say(spokenPrompt(state.questions[0])); }
-  if (expiredLines().length) { render(); return say(t('counterExpired', { names: expiredLines().map(l => shortName(l.item)).join(', ') }), false, true); }
-  await autoSave.next();
+  const out = await nextCtl.run();
+  if (out.blocked === 'expired') { render(); return say(t('counterExpired', { names: expiredLines().map(l => shortName(l.item)).join(', ') }), false, true); }
+  return out;
 }
 
 // Save the counter as a quick sale (type "quick", cash, no customer bill). skipPending: an unanswered
-// question is dropped with its item ("1 item skipped"). Resolves to true when saved.
-export async function saveQuick(opts) {
+// question is dropped with its item ("1 item skipped"). Resolves to the saved bill (truthy), or false.
+let saveInFlight = null;
+export function saveQuick(opts) {
+  if (saveInFlight) return saveInFlight.then(() => false);   // one save at a time: never the same sale twice
+  saveInFlight = saveQuickOnce(opts).finally(() => { saveInFlight = null; });
+  return saveInFlight;
+}
+async function saveQuickOnce(opts) {
   if (!counterActive() || !state.lines.length) return false;
+  const snap = snapshotSale(state);                          // Undo puts these lines back on screen
   let skipped = 0;
   if (opts && opts.skipPending && state.questions.length) {
     skipped = state.questions.length;
@@ -153,12 +187,12 @@ export async function saveQuick(opts) {
     ui.expandedKey = ui.cheaperKey = ui.doseEditKey = null;
     ui.stockDirty = true; emit('stock');
     render();
-    state.lastQuick = { bill: res.data, at: Date.now() };
-    showSaleToast(res.data, skipped);
+    state.lastQuick = { bill: res.data, at: Date.now(), snap };
+    showSaleToast(res.data, skipped, snap);
     showSavedPill(res.data.total);
     loadTopSellers();
     emit('sales');
-    return true;
+    return res.data;
   }
   if (res.status === 409) { showToast(res.data.error, 'warn'); render(); return false; }
   showToast(t('saveFailed'), 'error');
@@ -166,20 +200,26 @@ export async function saveQuick(opts) {
 }
 
 // "Saved ₹267 · Undo · Bill do" for 10 seconds (the Undo toast above the mic).
-export function showSaleToast(bill, skipped) {
+export function showSaleToast(bill, skipped, snap) {
   showUndo({
     text: t('saleSaved', { total: rupees(bill.total) }) + (skipped ? ' · ' + t('itemsSkipped', { n: skipped }) : ''),
-    onUndo: () => enqueue(() => undoSale(bill)),
+    onUndo: () => enqueue(() => undoSale(bill, snap)),
     actions: [{ label: t('billDo'), onClick: () => enqueue(() => billFromSale(bill)) }]
   });
 }
 
-// Undo: the sale is deleted and its stock goes back.
-export async function undoSale(bill) {
-  if (state.lastQuick && state.lastQuick.bill.billNo === bill.billNo) state.lastQuick = null;
+// Undo: the sale is deleted, its stock goes back, and (when the counter is still empty) its lines are back on screen.
+export async function undoSale(bill, snap) {
+  stopSpeaking();
+  if (state.lastQuick && state.lastQuick.bill.billNo === bill.billNo) { snap = snap || state.lastQuick.snap; state.lastQuick = null; }
   const res = await api('/api/bills/' + encodeURIComponent(bill.billNo), { method: 'DELETE' });
   hideUndo();
   if (res.status !== 200) { showToast(res.data.error || t('error'), 'error'); return; }
+  if (snap && !state.lines.length && !state.saved) {
+    restoreSale(state, snap, { customer: setCustomer, doctor: setDoctor });
+    autoSave.reset();
+    render();
+  }
   ui.stockDirty = true; emit('stock');
   showToast(t('saleUndone', { total: rupees(bill.total) }), 'ok');
   loadTopSellers();

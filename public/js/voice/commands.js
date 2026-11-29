@@ -4,6 +4,7 @@
 import * as P from '../parser/index.js';
 import { t } from '../i18n/index.js';
 import { openAlerts, shareExpiry } from '../screens/alerts.js';
+import { signOut } from '../screens/auth.js';
 import { addCheckItems, checkToBill, endCheck, removeCheckRow, startCheck } from '../screens/counter/check.js';
 import { confirmBill, discountLabel, setDiscount, setDoctor } from '../screens/counter/checkout.js';
 import { goCheckout, resetBill } from '../screens/counter/flow.js';
@@ -20,6 +21,7 @@ import { processSheet } from '../screens/stock/sheet.js';
 import { startStockIn } from '../screens/stock/stockin.js';
 import { api } from '../services/api.js';
 import { billTotal, lineByName, removeLine } from '../state/bill.js';
+import { dropStaleQuestions } from '../state/sale.js';
 import { emit, sheetActive, state } from '../state/store.js';
 import { openSheet, showToast } from '../ui/components/index.js';
 import { $, enqueue } from '../ui/dom.js';
@@ -29,6 +31,7 @@ import { setTheme } from '../ui/theme.js';
 import { openHelp } from './help.js';
 import { setVoiceMode } from './mode.js';
 import { answerQuery, repeatOrder } from './queries.js';
+import { pickReading } from './reading.js';
 import { say, secret, showHeard } from './reply.js';
 
 /* ================================================================ *
@@ -36,13 +39,15 @@ import { say, secret, showHeard } from './reply.js';
  * ================================================================ */
 
 // Handle one utterance (spoken or typed). Returns a promise that resolves when done.
-export function handleText(text) {
-  return enqueue(() => processText(text));
+// alts: the speech alternatives per final result; an order is re-read from them (voice/reading.js).
+export function handleText(text, alts) {
+  return enqueue(async () => processText(await pickReading(text, alts)));
 }
 
 export async function processText(raw) {
   let text = String(raw == null ? '' : raw).trim();
   if (!text) return;
+  dropStaleQuestions(state);
   showHeard(text);
 
   // "chup raho" / "dheere bolo" / "awaaz chalu": voice-reply mode, never an order.
@@ -94,7 +99,8 @@ export async function processText(raw) {
   if (counterActive()) {
     const cc = P.detectCounter(text);
     if (cc && cc.type === 'next') return counterNext();
-    if (P.detectCommand(text) === 'confirm') return counterNext();
+    // "haan" with an unsure match open confirms that medicine (below), it does not save the sale.
+    if (P.detectCommand(text) === 'confirm' && !(state.questions[0] && state.questions[0].unsure)) return counterNext();
     if (cc && cc.type === 'remove') {
       const line = lineByName(cc.name);
       if (!line) return say(t('notFound', { name: cc.name }));
@@ -174,7 +180,8 @@ export async function processText(raw) {
     orderText = customer.rest;
     if (!P.parse(orderText).length && !notes.length) { render(); return say(t('customerSet', { name: customer.name }), false, true); }
   }
-  const segments = P.parse(orderText);
+  // parseOrder keeps a quantity said without a medicine ("do patte"): it becomes a question, never a match.
+  const segments = P.parseOrder(orderText);
   // Only a doctor / discount / payment was said: confirm it and read the new total.
   if (!segments.length && notes.length) return finishReply(notes);
   if (!segments.length) {
@@ -215,8 +222,9 @@ export async function runVoiceCommand(r) {
   if (r.destructive) {
     if (a === 'newBill' && !state.lines.length) { resetBill(); feedback(t('newBill')); return say(t('newBill')); }
     confirmCtl.ask(r);
-    showToast('⚠️ ' + t('confirmAsk'), 'warn');
-    return say(t('confirmAsk'));
+    const ask = t(a === 'signOut' ? 'signOutAsk' : 'confirmAsk');     // "sign out karo" -> "Sign out karein? Haan bolo."
+    showToast('⚠️ ' + ask, 'warn');
+    return say(ask);
   }
   if (a === 'expiry') { feedback('🔔 ' + t('alertsTitle')); return openAlerts(true); }
   if (a === 'expiryShare') return shareExpiry();
@@ -243,6 +251,7 @@ export async function runVoiceCommand(r) {
 
 // A destructive command after "haan".
 export async function runConfirmed(r) {
+  if (r.action === 'signOut') { feedback(t('signOut')); return signOut(true); }
   if (r.action === 'newBill') { resetBill(); feedback(t('cancelled')); return say(t('cancelled')); }
   if (r.action === 'reset') {
     const res = await api('/api/reset', { method: 'POST' });
@@ -287,9 +296,9 @@ export function saveBillCmd() {
 // "Undo": the quick sale saved in the last 10 s, else the last line added.
 export async function undoCmd() {
   if (state.lastQuick && Date.now() - state.lastQuick.at <= 10000) {
-    const sale = state.lastQuick.bill;
+    const sale = state.lastQuick.bill, snap = state.lastQuick.snap;
     state.lastQuick = null;
-    await undoSale(sale);
+    await undoSale(sale, snap);
     return say(t('saleUndone', { total: rupees(sale.total) }));
   }
   if (state.lines.length) return runCommand('removeLast');

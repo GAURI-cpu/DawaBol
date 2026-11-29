@@ -4,6 +4,7 @@
  */
 import { t } from '../i18n/index.js';
 import { api } from '../services/api.js';
+import { account, onAccount } from '../services/session.js';
 import { state, subscribe } from '../state/store.js';
 import { Badge, fill } from '../ui/components/index.js';
 import { $, el } from '../ui/dom.js';
@@ -14,7 +15,7 @@ const wide = typeof window.matchMedia === 'function' ? window.matchMedia('(min-w
 let lastSaved = null;
 
 export async function loadPanel() {
-  if (!wide.matches) return;
+  if (!wide.matches || !account) return;       // desktop only, and only once signed in
   const [today, alerts] = await Promise.all([api('/api/bills/today'), api('/api/alerts')]);
   if (today.status === 200) {
     const d = today.data;
@@ -51,9 +52,12 @@ export function showSavedPill(total) {
   pill.hidden = false;
 }
 
+// The signed-in shop's name in the header and the sidebar (the name on its bill, else its account name).
 function renderShopLine() {
-  const name = state.settings && state.settings.shopName;
-  $('shop-line').textContent = name || '';
+  const name = (state.settings && state.settings.shopName) || (account && account.shopName) || '';
+  $('shop-line').textContent = name;
+  const side = $('sidebar-shop');
+  if (side) side.textContent = name;
 }
 
 export function setupPanel() {
@@ -62,6 +66,7 @@ export function setupPanel() {
   subscribe('sales', reload);
   subscribe('stock', reload);
   subscribe('settings', renderShopLine);
+  onAccount(renderShopLine);
   document.addEventListener('pharmi:lang', () => { reload(); if (lastSaved !== null) showSavedPill(lastSaved); });
   if (wide.addEventListener) wide.addEventListener('change', reload);
 }

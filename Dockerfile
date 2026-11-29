@@ -8,7 +8,7 @@ WORKDIR /app
 COPY package.json server.js ./
 COPY src/ ./src/
 COPY public/ ./public/
-COPY data/catalogue.json.gz data/stock.demo.json ./data/
+COPY data/catalogue.json.gz data/stock.demo.json data/common-brands.json ./data/
 COPY tools/ ./tools/
 
 ENV NODE_ENV=production \

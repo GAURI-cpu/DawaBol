@@ -23,14 +23,14 @@ export async function confirmBill() {
   if (state.questions.length) { render(); return say(spokenPrompt(state.questions[0])); }
   // Udhaar is written against a person: ask whose account if there is no name.
   if (state.paymentMode === 'udhaar' && !state.customer) {
-    state.questions.unshift({ id: ui.nextQuestionId++, type: 'customer', thenConfirm: true });
+    state.questions.unshift({ id: ui.nextQuestionId++, saleId: state.saleId, type: 'customer', thenConfirm: true });
     render();
     return say(t('askCustomer'));
   }
   // An Rx medicine and no doctor: ask once. "Skip" (or any answer) carries on with saving.
   if (!state.doctor && !state.askedDoctor && state.lines.some(l => l.item.rx === true)) {
     state.askedDoctor = true;
-    state.questions.unshift({ id: ui.nextQuestionId++, type: 'doctor', thenConfirm: true });
+    state.questions.unshift({ id: ui.nextQuestionId++, saleId: state.saleId, type: 'doctor', thenConfirm: true });
     render();
     return say(t('askDoctor'));
   }

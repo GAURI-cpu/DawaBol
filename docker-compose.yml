@@ -8,10 +8,11 @@ services:
     environment:
       - PORT=3000
       - DB_DIR=/app/storage
+      - DEMO_SHOP=${DEMO_SHOP:-true}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-}
     volumes:
-      - pharmi-data:/app/storage   # db.json + daily backups survive restarts
+      - pharmi-data:/app/storage   # accounts.json + every shop's db.json and backups survive restarts
     restart: unless-stopped
     stop_grace_period: 15s       # time to save db.json on "docker compose down"
 

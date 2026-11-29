@@ -54,11 +54,12 @@ export async function applyMatch(segment, candidates, saltNames) {
   if (d.status === 'ok') {
     addFromSegment(d.item, segment, false);
   } else if (d.status === 'choose') {
-    state.questions.push({ id: ui.nextQuestionId++, type: 'choose', segment, options: d.options });
+    // unsure: the best guess first, added only on "haan" or a tap ("Dolo 650 — yahi?").
+    state.questions.push({ id: ui.nextQuestionId++, saleId: state.saleId, type: 'choose', segment, options: d.options, unsure: !!d.unsure });
   } else {
     showToast(t('notFound', { name: segment.spokenName }), 'warn');
     if (d.options && d.options.length) {
-      state.questions.push({ id: ui.nextQuestionId++, type: 'notfound', segment, options: d.options.slice(0, 3) });
+      state.questions.push({ id: ui.nextQuestionId++, saleId: state.saleId, type: 'notfound', segment, options: d.options.slice(0, 3) });
     }
   }
 }
@@ -68,13 +69,20 @@ export async function addSegments(segments) {
   state.focus = 'bill';
   state.step = 'bill';          // new medicines: show them on the Bill step
   const [results, saltNames] = await Promise.all([
-    Promise.all(segments.map(sg => (sg.spokenName ? fetchMatch(sg) : null))), loadSaltNames()]);
+    Promise.all(segments.map(sg => (sg.spokenName && !sg.needName ? fetchMatch(sg) : null))), loadSaltNames()]);
   for (let i = 0; i < segments.length; i++) {
     const sg = segments[i];
+    // "do patte" with no medicine: never matched from almost nothing — ask, keeping the quantity.
+    if (sg.needName) { askName(sg); continue; }
     // "Cipla wala" with no medicine name: offer that company's medicines instead of "Could not find".
     if (!sg.spokenName) { if (sg.company) await companyQuestion(sg.company, sg.maker, true); continue; }
     await applyMatch(sg, results[i], saltNames);
   }
+}
+
+// "Kaunsi dawai? (quantity: 2 patte)": the answer gets this quantity.
+export function askName(segment) {
+  state.questions.push({ id: ui.nextQuestionId++, saleId: state.saleId, type: 'name', segment, options: [] });
 }
 
 /* ================================================================ *
@@ -130,7 +138,7 @@ export async function askSalt(segment, ingredient) {
   const items = res.status === 200 ? res.data.items || [] : [];
   if (!items.length) { showToast(t('notFound', { name: label }), 'warn'); return; }
   state.questions.push({
-    id: ui.nextQuestionId++, type: 'choose', segment, options: items.slice(0, 5),
+    id: ui.nextQuestionId++, saleId: state.saleId, type: 'choose', segment, options: items.slice(0, 5),
     // "N brand hain" counts plain single-salt medicines, not every combination that contains it.
     salt: { name: ingredient, label, total: res.data.plainTotal || res.data.total || items.length }
   });
@@ -145,7 +153,7 @@ export async function companyQuestion(name, maker, bare) {
   if (!res.data.items.length) { say(t('companyNone', { name }), false, true); return null; }
   state.questions = state.questions.filter(q => !q.company);       // one company list at a time
   const q = {
-    id: ui.nextQuestionId++, type: 'choose', options: res.data.items,
+    id: ui.nextQuestionId++, saleId: state.saleId, type: 'choose', options: res.data.items,
     company: { name, bare, inStock: res.data.inStock },
     segment: { spokenName: name, strength: '', qty: 1, unit: 'pack', qtyMissing: true, raw: name }
   };

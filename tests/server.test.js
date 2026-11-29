@@ -30,8 +30,11 @@ function eq(actual, expected, label) {
   const a = JSON.stringify(actual), e = JSON.stringify(expected);
   if (a !== e) throw new Error(`${label || 'value'}: expected ${e}, got ${a}`);
 }
+// Every call is made as one signed-in test shop (signed up below); fetchAs() adds its session cookie.
+let cookie = '';
+const fetchAs = (url, opts) => fetch(url, { ...(opts || {}), headers: { ...((opts && opts.headers) || {}), Cookie: cookie } });
 const call = async (method, p, body) => {
-  const r = await fetch(BASE + p, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetchAs(BASE + p, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: r.status, data: await r.json() };
 };
 
@@ -41,6 +44,12 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
 
 (async () => {
   for (let i = 0; i < 100; i++) { try { await fetch(BASE + '/api/health'); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
+  const signup = await fetch(BASE + '/api/auth/signup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shopName: 'Test shop', username: 'server-test', password: 'secret123' }) });
+  cookie = (signup.headers.get('set-cookie') || '').split(';')[0];
+  if (signup.status !== 201 || !cookie) { console.log('FAIL  could not sign up the test shop: ' + signup.status); process.exit(1); }
+  // A new shop starts with no shop name on the bill (as a fresh install did), so the settings tests read the same.
+  await call('PUT', '/api/settings', { shopName: '' });
 
   // Demo stock: M001 Dolo 650 (₹33, strip of 15), M006 Telma 40 (₹180, Rx). Default GST is 5%.
   await test('GST bill: Dolo ×2 at 5% + Telma ×1 at 12%, 10% discount', async () => {
@@ -256,7 +265,7 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   }
 
   await test('GET export.xlsx: a valid ZIP with the OOXML parts, well-formed XML, rows, numbers as numbers', async () => {
-    const r = await fetch(BASE + `/api/sheets/${sheetId}/export.xlsx`);
+    const r = await fetchAs(BASE + `/api/sheets/${sheetId}/export.xlsx`);
     eq(r.status, 200, 'status');
     eq(r.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'type');
     eq(/filename="Pharmi_Purchase_Test_\d{4}-\d{2}-\d{2}\.xlsx"/.test(r.headers.get('content-disposition')), true, 'file name');
@@ -275,7 +284,7 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   });
 
   await test('GET export.csv: UTF-8 BOM, header, rows, totals', async () => {
-    const r = await fetch(BASE + `/api/sheets/${sheetId}/export.csv`);
+    const r = await fetchAs(BASE + `/api/sheets/${sheetId}/export.csv`);
     const buf = Buffer.from(await r.arrayBuffer());
     eq([...buf.subarray(0, 3)], [0xEF, 0xBB, 0xBF], 'BOM');
     const lines = buf.toString('utf8').slice(1).split('\r\n');
@@ -433,6 +442,21 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   });
 
   // ---- Final integration: error shape, alerts, data safety ----
+  await test('match: batch of spoken names, base + prior on each result, re-split words; a weak match is never silent', async () => {
+    const r = await call('POST', '/api/match/batch', { queries: [{ q: 'dolo', strength: '650' }, { q: 'pan d' }, { q: '' }] });
+    eq(r.status, 200, 'status');
+    eq(r.data.results.length, 3, 'one list per query');
+    const top = r.data.results[0][0];
+    eq([top.item.id, top.base, typeof top.prior], ['M001', 1, 'number'], 'Dolo 650');
+    eq(r.data.results[2], [], 'empty query');
+    eq((await call('POST', '/api/match/batch', { queries: [] })).status, 400, 'empty list refused');
+    const words = await call('GET', '/api/match/words');
+    eq([words.status, words.data.words.includes('dolo'), words.data.words.includes('azee')], [200, true, true], 'known words');
+    // "dol" is only the start of Dolo: the parchi check asks instead of taking Dolo 650.
+    const chk = await call('POST', '/api/check-availability', { items: [{ spokenName: 'dol', strength: '' }] });
+    eq([chk.data.results[0].status, chk.data.results[0].unsure], ['choose', true], 'prefix guess is confirmed');
+  });
+
   await test('every error has the same JSON shape { error, code }', async () => {
     const a = await call('GET', '/api/nope');
     const b = await call('GET', '/api/stock/NOPE');
@@ -460,7 +484,7 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   });
 
   await test('daily sales CSV for the accountant: one row per sale and a total row', async () => {
-    const r = await fetch(BASE + '/api/export/sales.csv');
+    const r = await fetchAs(BASE + '/api/export/sales.csv');
     const text = await r.text();
     eq([r.status, /text\/csv/.test(r.headers.get('content-type')), /attachment/.test(r.headers.get('content-disposition'))], [200, true, true]);
     const today = (await call('GET', '/api/bills/today')).data;
@@ -469,7 +493,7 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   });
 
   await test('export all data -> import: bills, settings and changed stock come back exactly', async () => {
-    const exp = await fetch(BASE + '/api/export');
+    const exp = await fetchAs(BASE + '/api/export');
     eq([exp.status, /attachment/.test(exp.headers.get('content-disposition'))], [200, true], 'download');
     const data = await exp.json();
     eq([data.app, data.schemaVersion, data.stock.mode], ['pharmi', 2, 'changes'], 'format');

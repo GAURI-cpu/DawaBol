@@ -13,6 +13,7 @@ import { state } from '../../state/store.js';
 import { showUndo } from '../../ui/components/index.js';
 import { enqueue } from '../../ui/dom.js';
 import { feedback } from '../../voice/commands.js';
+import { stopSpeaking } from '../../voice/reply.js';
 
 const KEYS = ['questions', 'discount', 'paymentMode', 'askedDoctor', 'step', 'convertFrom', 'focus', 'newItem', 'info'];
 
@@ -29,6 +30,8 @@ function restore(s) {
   state.stockIn = s.stockIn;
   state.check = s.check;
   KEYS.forEach(k => { state[k] = s[k]; });
+  // The sale got a new id when it was cleared: its questions belong to the restored sale again.
+  state.questions.forEach(q => { if (q.saleId !== undefined) q.saleId = state.saleId; });
   setCustomer(s.customer);
   setDoctor(s.doctor);
 }
@@ -39,6 +42,7 @@ export function withUndo(label, change) {
   const out = change();
   feedback(label);
   showUndo({ text: label, onUndo: () => enqueue(async () => {
+    stopSpeaking();
     restore(snap);
     await refreshInsights();
     render();

@@ -1,8 +1,23 @@
-# Pharmi — the chemist speaks, the bill is done.
+# Pharmi — the chemist's voice assistant
+
+**Aap boliye, Pharmi sambhal lega.** · Stock, expiry, prescriptions and sales — just by speaking. · आप बोलिए, फार्मी संभाल लेगा।
 
 *Submitted in Round 1 of Scaler × Wispr Flow Build for Bharat as **DawaBol**; renamed to Pharmi.*
 
-At a busy Indian chemist counter, billing means typing medicine names, strengths and quantities into slow software while customers wait. Pharmi lets the chemist say the whole order in one sentence — in Hindi, Hinglish or English — and turns it into a correct GST bill from the shop's own stock. It asks when it is unsure instead of guessing, and the chemist confirms every bill.
+Pharmi is a voice-first assistant for Indian chemist shops: it tracks stock and expiry from deliveries, checks prescriptions, totals every sale with or without a bill, and answers questions in Hindi, Hinglish and English.
+
+The chemist says it once — in Hindi, Hinglish or English — and Pharmi does the rest from the shop's own stock. It asks when it is unsure instead of guessing, and the chemist confirms every sale.
+
+**What it does**
+
+1. **"Kitna hua?" counter** — say the items, see the total; every sale is saved, with or without a bill.
+2. **Parchi check** — read out a prescription: what is in stock, which batch to give, same-salt alternatives.
+3. **Expiry alerts from deliveries** — batches and expiry dates come in with each delivery; Alerts shows what is expired, expiring and sold out.
+4. **Stock-in by voice or sheet** — "Stock aaya: Telma 40 bees patte", a voice purchase sheet, or a scanned distributor bill.
+5. **Voice questions** — "Dolo 650 kitna bacha hai", "aaj ka hisaab", "expiry batao".
+6. **Bills when needed** — GST bill, UPI / udhaar, print or WhatsApp.
+
+> GitHub "About": *Pharmi — the chemist's voice assistant: stock, expiry, prescriptions and sales by speaking, in Hindi, Hinglish and English.*
 
 ## Four tabs, one mic
 
@@ -17,7 +32,7 @@ The mic sits in the same place on every tab and behaves the same way: **tap to s
 
 ## A day with Pharmi
 
-1. **Morning.** Open Pharmi. The splash says *"Good morning, Shivam Pharma! Today: 2 expired, 3 expiring this month."* The first time only, three skippable cards ask for your language, test the mic with "Dolo 650", and take your shop name.
+1. **Morning.** Open Pharmi and sign in to your shop (or tap **Try demo shop**). The splash says *"Good morning, Shivam Pharma! Today: 2 expired, 3 expiring this month."* The first time only, three skippable cards ask for your language, test the mic with "Dolo 650", and take your shop name.
 2. **First customer.** Tap the mic: *"Dolo 650 do patta, Pan-D ek strip."* The total appears in big numbers and is read out (*"do sau painsath"*). Next customer? Just speak again — the sale saves itself (Undo for 10 s).
 3. **A customer wants a bill.** *"Bill banao"* → Checkout. *"UPI se"*, *"Sharma ji ke liye"*, *"10 percent discount"*, *"haan"*. Print or WhatsApp it.
 4. **A prescription.** *"Parchi check: Dolo 650, Ascoril … bas."* Pharmi shows what is in stock, which batch to give first (first-expiring, never an expired one), and same-salt medicines for what is missing. *"Bill bana do"* bills it; the rest goes on the to-order list.
@@ -62,6 +77,7 @@ Every command is matched by sound, so small recognition errors still work. Comma
 | stock kholo / alerts kholo / aaj kholo | Open a tab | stock tab, alert kholo |
 | sheet kholo / settings kholo | Stock › Voice sheet / Today › Settings | |
 | reset | Reset demo data (asks first) | |
+| sign out karo | Sign out of this shop (asks first) | logout, log out karo |
 | **Voice** | | |
 | chup raho / dheere bolo / bolna shuru karo | Silent / Discreet / Normal replies | silent, discreet, normal |
 | dark mode / light mode / auto theme | The look of the app | night mode, day mode |
@@ -83,7 +99,29 @@ npm start                        # = node server.js
 
 Then open **http://localhost:3000** in **Chrome or Edge** and allow the microphone. Voice input needs `localhost` or `https`; in other browsers type the order instead (keyboard button next to the mic).
 
-`.env` is optional: `PORT`, and `GEMINI_API_KEY` reserved for experimental AI parsing — the app works fully without it. Data lives in `DB_DIR` (default `./data`; Docker: the `pharmi-data` volume).
+`.env` is optional: `PORT`, `DEMO_SHOP` (default `true`), and `GEMINI_API_KEY` reserved for experimental AI parsing — the app works fully without it. Data lives in `DB_DIR` (default `./data`; Docker: the `pharmi-data` volume).
+
+## Shop accounts
+
+Every shop signs in to its own data. After the splash, Pharmi asks you to sign in (once per device with **Keep me signed in**).
+
+- **Try it in one tap:** on the sign-in screen press **Try demo shop**. The demo login is shown there too: **`demo` / `demo1234`**. The demo shop ("Demo Pharmacy") has the full medicine list with demo stock, batches and expiry dates, so alerts and the parchi check have something to show. **Settings › Reset demo shop** puts it back. Turn it off with `DEMO_SHOP=false`.
+- **Your own shop:** **Create shop account** → shop name, a username (your phone number or a name, 3–40 characters) and a password (6 characters or more) or a 4–6 digit PIN. You are signed in straight away, with your own copy of the medicine list.
+- **Sign out:** at the bottom of the sidebar (desktop), in **Settings › Shop account** (every screen size), or say *"sign out karo"* — it always asks first.
+- **Signed out while working?** If a session ends (12 hours without *Keep me signed in*, 30 days with it), the sign-in screen opens and the sale on the counter is still there after you sign in again.
+- **Already used Pharmi before accounts?** On the first start the old `db.json` is moved into a shop of its own (named from your shop details, else "My shop") and the server console prints a one-time **setup code**. On **Create shop account**, tick **Claim existing data** and type that code: the new login gets all your old stock, bills and backups.
+
+Where the data is (in `DB_DIR`):
+
+```
+accounts.json                    shops, logins (scrypt salt + hash, never the password), sessions (sha256 of the token)
+shops/<shopId>/db.json           one shop's stock, bills, purchases, sheets, alerts lists, aliases, settings
+shops/<shopId>/backups/          that shop's daily backups (last 7)
+```
+
+The medicine catalogue (`data/catalogue.json.gz`) is shared and only read. Every `/api` route except `/api/health` and `/api/auth/*` needs a signed-in shop and only ever sees that shop's data. Five wrong passwords for one username or from one address within 10 minutes lock sign-in there for 10 minutes. Each open shop keeps its own copy of the stock in memory (about 0.5 GB with the full catalogue); `PHARMI_MAX_OPEN_SHOPS` (default 2) limits how many stay loaded, and the least recently used one is saved and unloaded.
+
+> **Free hosting:** many free hosts (Render, Railway free tiers and similar) wipe the disk on every restart or redeploy. Accounts and shop data are then lost (the demo shop is created again by itself). Use a persistent disk or volume (`DB_DIR`) for real shops, and **Settings › Export all data** now and then.
 
 ## How it is built
 
@@ -111,8 +149,9 @@ Then open **http://localhost:3000** in **Chrome or Edge** and allow the micropho
  │          pricing (GST) · bills · items · alerts · sheets · xlsx · csv  │
  │          availability (parchi) · transfer (export / import)            │
  │          parser.js = the browser's parser, shared                      │
- │ db/store.js  db.json: atomic + debounced writes, schema version and    │
- │              migrations, daily gzipped backups (last 7)                │
+ │ db/store.js  one shop's db.json: atomic + debounced writes, schema     │
+ │              version and migrations, daily gzipped backups (last 7)    │
+ │ accounts · shops: sign-in, sessions, each shop's own data folder       │
  └───────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -135,17 +174,17 @@ tools/                     benchmark · ui-check (headless Chrome) · catalogue 
 ## Tests and checks
 
 ```sh
-npm test                    # every tests/*.test.js: parser, salt, server API, store migrations, i18n, voice, mic, counter
+npm test                    # every tests/*.test.js: parser, salt, server API, accounts, store migrations, i18n, voice, mic, counter, next customer
 npm run benchmark           # accuracy on 2000 random medicines said 6 ways (normal, Hindi numbers, Devanagari, misheard, company, salt)
-node tools/ui-check.js      # headless Chrome: first run, a sale, every tab at 360×740, 390×844 and 1280×800
+node tools/ui-check.js      # headless Chrome: sign in ("Try demo shop"), first run, a sale, every tab at five sizes, sign out
 ```
 
 `ui-check` checks no page scroll (only the main area scrolls), nothing behind the mic dock, 44 px touch targets, visible keyboard focus, AA text contrast and no console errors, and saves a screenshot per tab and size. `i18n.test.js` fails if any label is missing in English, Hinglish or Hindi.
 
 ## Your data
 
-- Everything stays on your computer in `db.json` (written safely: a temp file, then renamed).
-- **Daily backup**: `backups/db-YYYY-MM-DD.json.gz` next to `db.json`; the last 7 are kept.
+- Everything stays on your computer, each shop in its own `shops/<shopId>/db.json` (written safely: a temp file, then renamed). See [Shop accounts](#shop-accounts).
+- **Daily backup**: `backups/db-YYYY-MM-DD.json.gz` next to the shop's `db.json`; the last 7 are kept.
 - **Settings › Export all data** downloads one JSON file (bills, purchases, settings, the to-order list, and the stock items you changed). **Import data** puts it back (the current data is backed up first).
 - Older `db.json` files are upgraded automatically (schema version + migrations).
 
@@ -163,6 +202,8 @@ The medicine catalogue is adapted from the Kaggle **"A-Z Medicine Dataset of Ind
 ## Safety and limits
 
 - Pharmi never decides medicines or doses; the chemist confirms every bill. Dosage slips record only what the chemist or doctor says. Double-dose and expiry warnings are information, not medical advice.
+- A misheard medicine is never added silently. A medicine goes on the bill without a question only when its spoken name matched well. A partly heard name (*"dol"*), a strength the shop does not have, or a weak sound-alike asks first (*"Dolo 650 — yahi?"*): say *"haan"* or tap the right one. A quantity with no medicine (*"do patte"*) asks *"Kaunsi dawai? (quantity: 2 patte)"* and keeps the quantity for the answer.
+- Fast speech: the strength may come before or after the quantity (*"dolo do patte 650"*), items need no pauses (*"dolo do patte 650 pan d ek azee teen"*), and run-together words are re-read (*"dolodo"* → *"dolo do"*). Pharmi asks the browser for up to 5 readings of what was said and keeps the one whose medicines match best. Among similar names it prefers what the shop has received or sells most, and the common counter brands in `data/common-brands.json`.
 - Voice needs Chrome or Edge and works best in a quiet moment; typing always works.
 - One shop, one computer: there are no user accounts and no sync between devices.
 - Bill scan reads English print; handwritten or very blurred bills need the review to be filled by hand. Parchi (prescription) photos are not read yet — "photo lo" says so.

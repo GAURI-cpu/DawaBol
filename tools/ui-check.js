@@ -3,8 +3,8 @@
  *
  * Run:  node tools/ui-check.js [--out reports/ui] [--keep]      (CHROME_PATH=... to pick the browser)
  *
- * Starts the server on a throw-away copy of data/stock.demo.json, opens the app, goes through the first-run
- * cards, makes a sale, and in the dark and light themes at 390×844, 768×1024, 1280×800, 1440×900 and 1920×1080
+ * Starts the server on a throw-away copy of data/stock.demo.json, opens the app, signs in to the demo shop
+ * ("Try demo shop"), goes through the first-run cards, makes a sale, and in the dark and light themes at 390×844, 768×1024, 1280×800, 1440×900 and 1920×1080
  * checks on each tab (Counter, Stock, Alerts, Today):
  *   - the layout for the width (phone / tablet: bottom tabs; desktop: sidebar + right panel)
  *   - no page scroll (only the main area scrolls), nothing hidden behind the mic
@@ -142,12 +142,20 @@ async function main() {
     // ---- First load: splash → first-run cards → Counter ----
     await size(390, 844);
     await c.send('Page.navigate', { url: BASE + '/' });
-    if (await waitFor(`!document.getElementById('btn-splash-go').hidden`, 10000, 'the splash Start button')) pass('splash: server reached, morning message shown');
+    await waitFor(`document.readyState === 'complete' && document.getElementById('splash')`, 10000, 'the page');
     await shot('00-splash');
-    const morning = await evalJs(`document.getElementById('splash-morning').textContent`);
-    console.log('      morning message: ' + morning);
-    await evalJs(`document.getElementById('btn-splash-go').click()`);
-    if (await waitFor(`!document.getElementById('onboarding').hidden`, 3000, 'first-run cards')) pass('first run: language card shown');
+    // Not signed in: the sign-in screen (after the splash), then "Try demo shop" signs in with one tap.
+    if (await waitFor(`!document.getElementById('auth').hidden && document.getElementById('btn-auth-demo')`, 10000, 'the sign-in screen')) pass('splash → "Sign in to your shop" (not signed in yet)');
+    await shot('00-sign-in');
+    await evalJs(`document.getElementById('btn-auth-to-signup').click()`);
+    if (await waitFor(`document.getElementById('auth-new-confirm')`, 3000, 'the sign-up screen')) pass('"Create shop account" opens the sign-up screen');
+    await shot('00-sign-up');
+    await evalJs(`document.getElementById('btn-auth-to-signin').click()`);
+    await waitFor(`document.getElementById('btn-auth-demo')`, 3000, 'back to sign in');
+    await evalJs(`(() => { document.getElementById('auth-username').value = 'demo'; document.getElementById('auth-password').value = 'wrong-pass'; document.getElementById('btn-auth-signin').click(); })()`);
+    if (await waitFor(`!document.getElementById('auth-error').hidden && /Wrong username or password/.test(document.getElementById('auth-error').textContent)`, 4000, 'a friendly wrong-password message')) pass('wrong password: "Wrong username or password"');
+    await evalJs(`document.getElementById('btn-auth-demo').click()`);
+    if (await waitFor(`document.getElementById('auth').hidden && !document.getElementById('onboarding').hidden`, 6000, 'first-run cards')) pass('"Try demo shop": signed in with one tap; first run: language card shown');
     await shot('01-onboarding-language');
     await evalJs(`[...document.querySelectorAll('#onboarding .btn')].find(b => b.textContent.includes('Hinglish')).click()`);
     if (await waitFor(`document.documentElement.lang === 'hi-Latn' && /Step|chunein/i.test(document.querySelector('#onboarding').textContent)`, 3000, 'Hinglish (loaded on demand)')) pass('first run: language chosen (Hinglish, loaded on demand)');
@@ -159,7 +167,7 @@ async function main() {
     await shot('03-onboarding-shop');
     await evalJs(`(() => { const i = document.getElementById('ob-shop'); i.value = 'Shivam Pharma'; [...document.querySelectorAll('#onboarding .btn-primary')].pop().click(); })()`);
     if (await waitFor(`document.getElementById('onboarding').hidden && !document.getElementById('view-counter').hidden`, 4000, 'Counter after first run')) pass('first run: shop name saved, Counter opened');
-    const shop = (await (await fetch(BASE + '/api/settings')).json()).shopName;
+    const shop = await evalJs(`fetch('/api/settings').then(r => r.json()).then(d => d.shopName)`);
     shop === 'Shivam Pharma' ? pass('shop name reached the server') : fail('shop name not saved: ' + shop);
     await evalJs(`document.querySelector('[data-lang="en"]').click()`);
     await waitFor(`document.documentElement.lang === 'en'`, 3000, 'back to English');
@@ -174,6 +182,18 @@ async function main() {
     await waitFor(`!document.getElementById('undo-toast').hidden`, 4000, 'the Undo toast after a quick sale');
     pass('quick sale saved with an Undo toast');
     await shot('05-undo-toast');
+    // Undo puts the sale back on screen; then a real tap on "Next customer" (at its centre, so nothing may cover it)
+    // saves it once and leaves an empty counter.
+    await evalJs(`document.querySelector('#undo-toast .undo-btn').click()`);
+    if (await waitFor(`PharmiApp.getBill().lines.length === 2`, 4000, 'the lines back after Undo')) pass('Undo after a quick sale puts its lines back on the counter');
+    const nextAt = await evalJs(`(() => { const b = document.getElementById('btn-counter-next'); b.scrollIntoView({ block: 'center' });
+      const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+      return { x, y, free: !!top && b.contains(top), on: top ? top.id || top.className : '' }; })()`);
+    nextAt.free ? pass('"Next customer" is not covered by the mic dock or a toast') : fail('"Next customer" is covered by: ' + nextAt.on);
+    for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x: nextAt.x, y: nextAt.y, button: 'left', clickCount: 1 });
+    if (await waitFor(`!PharmiApp.getBill().lines.length && !PharmiApp.getBill().questions.length && document.getElementById('counter-total').textContent === '₹0' && !document.getElementById('undo-toast').hidden`, 4000, 'an empty counter after Next customer')) {
+      pass('"Next customer" tap: saved once (Undo toast), counter empty, total ₹0');
+    }
     await evalJs(`PharmiApp.handleText('expiry batao')`);
     await waitFor(`!document.getElementById('view-alerts').hidden && document.querySelector('#alerts-body .alert-section')`, 4000, '"expiry batao" opening Alerts');
     pass('"expiry batao" opens the Alerts tab');
@@ -191,6 +211,38 @@ async function main() {
     pass(`"?" lists ${await evalJs(`document.querySelectorAll('#help-list .help-item').length`)} voice commands`);
     await shot('06-help');
     await evalJs(`document.querySelector('#help-sheet .sheet-close').click()`);
+
+    // ---- Misheard speech: never match from almost nothing, re-split run-together words, confirm when unsure ----
+    {
+      const sayIt = text => evalJs(`PharmiApp.handleText(${JSON.stringify(text)})`);
+      const snap = () => evalJs(`PharmiApp.getBill()`);
+      await sayIt('do patte');
+      if (await waitFor(`PharmiApp.getBill().questions.some(q => q.type === 'name' && /quantity: 2/.test(q.prompt))`, 4000, '"Which medicine? (quantity: 2 strips)"')) {
+        const b = await snap();
+        b.lines.length === 0 ? pass(`"do patte" asks "${b.questions[0].prompt}" and matches nothing`) : fail('"do patte" added ' + JSON.stringify(b.lines));
+      }
+      await shot('16-ask-name');
+      await sayIt('Dolo 650');
+      if (await waitFor(`PharmiApp.getBill().lines.some(l => /Dolo 650/.test(l.name) && l.qty === 2) && !PharmiApp.getBill().questions.length`, 4000, 'the answer with the kept quantity')) pass('the answer "Dolo 650" gets the kept quantity: Dolo 650 ×2');
+      await sayIt('agla');
+      await waitFor(`!PharmiApp.getBill().lines.length`, 4000, 'sale saved');
+      await sayIt('dolodo patte 650 pan d ek');
+      if (await waitFor(`(b => b.lines.length === 2 && b.lines.some(l => /Dolo 650/.test(l.name) && l.qty === 2) && b.lines.some(l => /Pan-D/.test(l.name) && l.qty === 1))(PharmiApp.getBill())`, 5000, 'the re-split order')) {
+        pass(`"dolodo patte 650 pan d ek" read as "${await evalJs(`document.getElementById('heard').textContent`)}": Dolo 650 ×2, Pan-D ×1`);
+      }
+      await sayIt('agla');
+      await waitFor(`!PharmiApp.getBill().lines.length`, 4000, 'sale saved');
+      await sayIt('dol ek');
+      if (await waitFor(`PharmiApp.getBill().questions.length > 0`, 4000, 'a confirm question for "dol"')) {
+        const b = await snap();
+        b.lines.length === 0 ? pass(`"dol ek" is not added silently: "${b.questions[0].prompt}"`) : fail('"dol ek" added ' + JSON.stringify(b.lines));
+      }
+      await shot('17-confirm-unsure');
+      await sayIt('yes');
+      if (await waitFor(`PharmiApp.getBill().lines.length === 1 && !PharmiApp.getBill().questions.length`, 4000, '"yes" confirming the guess')) pass(`"yes" confirms it: ${(await snap()).lines.map(l => l.name + ' ×' + l.qty).join(', ')}`);
+      await sayIt('agla');
+      await waitFor(`!PharmiApp.getBill().lines.length`, 4000, 'sale saved');
+    }
 
     // ---- More flows: checkout, parchi check, stock-in, Undo, voice sheet, new medicine, Hindi ----
     const say = text => evalJs(`PharmiApp.handleText(${JSON.stringify(text)})`);
@@ -277,10 +329,10 @@ async function main() {
     await say('teesri row expiry March 2029');
     if (await waitFor(`document.querySelectorAll('#scan-table tbody tr')[2].querySelector('.col-expiry input').value === 'Mar 2029'`, 2000, 'voice edit of row 3'))
       pass('"teesri row expiry March 2029" edits the review');
-    const before = (await (await fetch(BASE + '/api/stock/M006')).json()).stock;
+    const before = await evalJs(`fetch('/api/stock/M006').then(r => r.json()).then(d => d.stock)`);
     await evalJs(`document.getElementById('scan-save').click()`);
     if (await waitFor(`document.getElementById('scan-card').hidden`, 5000, 'the bill saved')) {
-      const after = await (await fetch(BASE + '/api/stock/M006')).json();
+      const after = await evalJs(`fetch('/api/stock/M006').then(r => r.json())`);
       const b = (after.batches || []).find(x => x.batch === 'T234' && x.expiry === '2029-03');
       after.stock === before + 20 && b && b.invoiceNo === 'SD/2611/045' ? pass(`saved: Telma 40 stock ${before} → ${after.stock}, batch T234 exp 2029-03 from ${b.supplier}`) : fail('stock after save: ' + JSON.stringify(after.batches));
     }
@@ -455,9 +507,36 @@ async function main() {
       }
      }
     }
+    // Sign out from Settings (asks first), then the sign-in screen in both themes: 44 px targets and AA contrast.
+    await size(390, 844);
+    await evalJs(`document.getElementById('tab-today').click()`);
+    await sleep(300);
+    const line = await evalJs(`document.getElementById('shop-line').textContent`);
+    line ? pass('shop name in the header: ' + line) : fail('no shop name in the header');
+    await evalJs(`document.getElementById('btn-signout').click()`);
+    if (await waitFor(`!document.getElementById('confirm-sheet').hidden || document.querySelector('#confirm-yes') && document.querySelector('#confirm-yes').offsetParent`, 3000, 'the sign-out confirmation')) pass('Sign out asks for confirmation');
+    await evalJs(`document.getElementById('confirm-yes').click()`);
+    if (await waitFor(`!document.getElementById('auth').hidden && document.getElementById('btn-auth-demo')`, 10000, 'the sign-in screen after signing out')) pass('signed out: back at the sign-in screen');
+    const AUTH_CHECK = CHECK.replace('.splash, .onboarding, .print-area', '.splash, #onboarding, .print-area');
+    for (const theme of ['dark', 'light']) {
+      await evalJs(`document.documentElement.dataset.theme = '${theme}'`);
+      for (const [w, h] of [[390, 844], [1280, 800]]) {
+        await size(w, h);
+        await sleep(200);
+        const r = await evalJs(AUTH_CHECK);
+        const small = r.small.filter(x => !/^#(mic|btn-help|type)/.test(x));
+        const low = r.lowContrast;
+        (small.length || low.length) ? fail(`sign-in ${theme} ${w}×${h}: ` + [small.length ? 'small targets: ' + small.join(', ') : '', low.length ? 'low contrast: ' + low.join(', ') : ''].filter(Boolean).join(' | '))
+          : pass(`sign-in ${theme} ${w}×${h}: 44 px targets, contrast AA`);
+        await shot(`${theme}-${w}x${h}-sign-in`);
+      }
+    }
+    await evalJs(`(() => { document.getElementById('auth-username').value = 'demo'; document.getElementById('auth-password').value = 'demo1234'; document.getElementById('btn-auth-signin').click(); })()`);
+    if (await waitFor(`document.getElementById('auth').hidden && !document.getElementById('view-counter').hidden`, 8000, 'the Counter after signing in')) pass('the demo login (demo / demo1234) signs in and opens the Counter');
     await evalJs(`PharmiApp.setTheme('dark')`);
-    const errs = [...new Set(errors)];
-    errs.length ? fail('console errors:\n        ' + errs.join('\n        ')) : pass('no JavaScript errors in the console');
+    // A 401 from "who am I?" before signing in, and from the wrong-password try, is expected.
+    const errs = [...new Set(errors)].filter(e => !/401 \(Unauthorized\) \S+\/api\/auth\/(me|signin)$/.test(e));
+    errs.length ? fail('console errors:\n        ' + errs.map(e => JSON.stringify(e)).join('\n        ')) : pass('no JavaScript errors in the console');
     console.log(`\nScreenshots: ${OUT}`);
     c.close();
   } catch (err) {

@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const CODES = { 400: 'bad_request', 404: 'not_found', 405: 'method_not_allowed', 409: 'conflict', 413: 'too_large',
+const CODES = { 400: 'bad_request', 401: 'auth_required', 403: 'forbidden', 404: 'not_found', 405: 'method_not_allowed', 409: 'conflict', 413: 'too_large', 429: 'too_many_requests',
   501: 'not_implemented', 500: 'server_error' };
 
 class HttpError extends Error {

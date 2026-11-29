@@ -14,7 +14,8 @@ const LOW_STOCK = 10;   // below this many packs an item is "low"
 function expiryDate(expiry) {
   const m = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(String(expiry || '').trim());
   if (!m) return null;
-  return m[3] ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(+m[1], +m[2], 0);
+  // The whole last day counts: stock marked "2026-11" may still be sold on 30 November.
+  return m[3] ? new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59, 999) : new Date(+m[1], +m[2], 0, 23, 59, 59, 999);
 }
 
 // Days until a batch expires (end of its month); null when the expiry is not known.

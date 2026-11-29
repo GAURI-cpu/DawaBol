@@ -177,5 +177,21 @@ test('microphone blocked: the error is reported, nothing processed', () => {
   eq([texts.length, errors, mic.isOn()], [0, ['not-allowed'], false]);
 });
 
+test('speech alternatives: up to 5 asked for, every final result\'s alternatives handed over with the text', () => {
+  const clock = fakeClock();
+  const { FakeRec, made } = fakeRecognition();
+  const got = [];
+  const mic = M.createMic({ SpeechRec: FakeRec, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    settings: () => ({}), lang: () => 'hi-IN', onText: (t, alts) => got.push([t, alts]) });
+  mic.press();
+  eq(made[0].maxAlternatives, 5, 'maxAlternatives');
+  const final = (list) => Object.assign(list.map(([transcript, confidence]) => ({ transcript, confidence })), { isFinal: true });
+  made[0].onresult({ results: [final([['dolodo patte 650', 0.8], ['dolo do patte 650', 0.6]]), Object.assign([{ transcript: 'pan d' }], { isFinal: false })] });
+  mic.press();
+  eq(got, [['dolodo patte 650 pan d', [
+    [{ transcript: 'dolodo patte 650', confidence: 0.8 }, { transcript: 'dolo do patte 650', confidence: 0.6 }],
+    [{ transcript: 'pan d', confidence: 1 }]]]], 'text + alternatives');
+});
+
 console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`);
 process.exit(failed ? 1 : 0);

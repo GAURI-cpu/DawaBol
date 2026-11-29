@@ -8,6 +8,7 @@
  * ================================================================ */
 
 export const state = {
+  saleId: 1,          // the sale on the Counter now: bill questions carry it (state/sale.js)
   lines: [],          // [{ key, item, qty, unit }]   unit = "pack" | "tab"
   questions: [],      // [{ id, type: "choose"|"qty"|"notfound", ... }] — the first one is asked
   saved: null,        // the last saved bill (from the server), while the "saved" card is shown

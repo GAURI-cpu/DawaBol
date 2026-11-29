@@ -30,6 +30,7 @@ export const VOICE_COMMANDS = [
   { action: 'scanBill', group: 'stock', global: true, say: ['purchase bill scan karo', 'bill ki photo lo', 'purchase bill scan', 'bill scan karo', 'invoice scan karo', 'purchase bill ki photo lo'] },
   { action: 'camera', group: 'camera', global: true, say: ['photo lo', 'photo khicho', 'scan karo', 'snap', 'parchi scan karo', 'band karo', 'camera kholo'] },
   { action: 'reset', group: 'screens', global: true, destructive: true, say: ['reset', 'reset karo', 'demo data reset karo', 'data reset karo'] },
+  { action: 'signOut', group: 'screens', global: true, destructive: true, say: ['sign out karo', 'sign out', 'sign out kar do', 'logout karo', 'log out karo', 'logout', 'log out', 'साइन आउट करो'] },
   { action: 'tab', view: 'counter', group: 'screens', global: true, say: ['bill tab', 'bill kholo', 'total kholo', 'kitna hua kholo', 'counter kholo', 'बिल खोलो'] },
   { action: 'tab', view: 'stock', group: 'screens', global: true, say: ['stock kholo', 'stock tab', 'stock dikhao', 'स्टॉक खोलो'] },
   { action: 'tab', view: 'alerts', group: 'screens', global: true, say: ['alerts kholo', 'alert kholo', 'alerts tab', 'alert tab', 'अलर्ट खोलो'] },

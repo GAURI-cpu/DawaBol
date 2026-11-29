@@ -17,7 +17,7 @@ export let stockRequest = 0;
 export function daysToExpiry(expiry) {
   const m = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(expiry || '');
   if (!m) return null;
-  const end = m[3] ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(+m[1], +m[2], 0);
+  const end = m[3] ? new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59, 999) : new Date(+m[1], +m[2], 0, 23, 59, 59, 999);
   return Math.floor((end - new Date()) / 86400000);
 }
 

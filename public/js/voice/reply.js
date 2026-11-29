@@ -30,7 +30,7 @@ if (window.speechSynthesis) {
 // Every spoken reply goes through one speaker (voice.js) with three modes: Normal speaks everything,
 // Discreet keeps sensitive replies on screen only (with a beep), Silent speaks nothing.
 export const voiceOut = (Voice || {
-  createVoice: () => ({ speak: () => ({}), beep: () => false, setMode: m => m, getMode: () => 'normal', setBeep: b => b, getBeep: () => true })
+  createVoice: () => ({ speak: () => ({}), clear: () => {}, beep: () => false, setMode: m => m, getMode: () => 'normal', setBeep: b => b, getBeep: () => true })
 }).createVoice({
   synth: window.speechSynthesis || null,
   Utterance: window.SpeechSynthesisUtterance || null,
@@ -43,6 +43,9 @@ export const voiceOut = (Voice || {
   prepare: text => text.replace(/₹\s?([\d,]+(\.\d+)?)/g, (m, n) => n.replace(/,/g, '') + (getLang() === 'en' ? ' rupees' : ' rupaye')),
   configure: u => { if (ttsVoice) { u.voice = ttsVoice; u.lang = ttsVoice.lang; } else u.lang = 'hi-IN'; u.rate = 1.0; }
 });
+
+// Stop speaking now and drop anything waiting to be said (Next customer, Undo, Cancel, the mic turning on).
+export function stopSpeaking() { voiceOut.clear(); }
 
 // A reply part that must not be spoken in Discreet mode (expiry, udhaar, stock counts, same-salt
 // suggestions, sales, rates, double-dose warnings, customer and doctor names).

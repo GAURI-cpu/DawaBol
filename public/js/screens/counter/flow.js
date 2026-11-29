@@ -7,12 +7,14 @@ import { clearInsights, spokenPrompt } from './order.js';
 import { setCustomer } from './people.js';
 import { autoSave, counterActive } from './quick.js';
 import { render } from './render.js';
+import { startSale } from '../../state/sale.js';
 import { state, ui } from '../../state/store.js';
 import { $ } from '../../ui/dom.js';
 import { say } from '../../voice/reply.js';
 
 // Start a fresh, empty bill (used by Cancel, New bill and "naya bill").
 export function resetBill() {
+  startSale(state);              // a new sale id: nothing pending from this one can come back
   state.lines = [];
   state.questions = [];
   state.saved = null;

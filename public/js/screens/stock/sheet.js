@@ -112,7 +112,7 @@ export async function matchSheetRow(row) {
   if (d.status === 'ok') { fillSheetRow(row, d.item); return null; }
   if (d.status === 'choose') {
     const q = { id: ui.nextQuestionId++, type: 'choose', target: 'sheet', rowKey: row.key,
-      segment: { spokenName: row.spoken, strength: row.strength || '' }, options: d.options };
+      segment: { spokenName: row.spoken, strength: row.strength || '' }, options: d.options, unsure: !!d.unsure };
     state.sheetQuestions.push(q);
     return q;
   }

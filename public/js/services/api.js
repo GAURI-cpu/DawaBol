@@ -8,8 +8,11 @@
  * - Timeout (default 10 s; 60 s for big uploads) -> status 0 and a friendly "server not reachable" message.
  * - GET requests are retried once after a network error (writes are never repeated: a bill must not be saved twice).
  * - Only short, readable messages reach the screen: server faults and odd bodies become t('error').
+ * - 401 "please sign in" (the session ended): the sign-in screen opens (services/session.js); the sale on
+ *   screen stays in memory and is there again after signing in.
  */
 import { t } from '../i18n/index.js';
+import { authLost } from './session.js';
 
 // PHARMI_API_BASE lets a test page run the app against another host.
 export const API = (typeof window !== 'undefined' && window.PHARMI_API_BASE) || '';
@@ -39,6 +42,7 @@ export async function api(path, options) {
   let data = {};
   try { data = await res.json(); } catch (e) { /* empty or non-JSON body */ }
   if (!data || typeof data !== 'object') data = {};
+  if (res.status === 401 && !path.startsWith('/api/auth/')) { authLost(); if (!data.error) data.error = t('authExpired'); }
   if (res.status >= 500 || (data.error !== undefined && typeof data.error !== 'string')) data.error = t('error');
   else if (res.status >= 400 && !data.error) data.error = t('error');
   return { status: res.status, data };

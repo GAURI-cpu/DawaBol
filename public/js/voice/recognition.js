@@ -6,7 +6,9 @@
  *   - after a hard limit (default 60 s on; setting 30 / 60 / 90 s),
  *   - when the browser ends the session on its own (it is NOT restarted),
  *   - when the app goes to the background or a dialog opens (the app calls stop()).
- * When it stops, everything heard is handed to onText() exactly once.
+ * When it stops, everything heard is handed to onText() exactly once per session: each session has its own id,
+ * late or repeated onresult / onend events of a finished session are ignored, and a final text identical to
+ * the one handed over less than 2 s ago is dropped (some browsers end a session twice).
  *
  * Native ES module: the browser imports it and tests/mic.test.js loads it in Node with a fake
  * SpeechRecognition and fake timers.
@@ -18,6 +20,7 @@
 const DEFAULTS = { mode: 'tap', silenceMs: 10000, limitMs: 60000 };
 const SILENCE_CHOICES = [5000, 10000, 15000];
 const LIMIT_CHOICES = [30000, 60000, 90000];
+const REPEAT_MS = 2000;   // the same final text again within 2 s is a duplicate, not a new order
 
 // Keys that toggle the mic: Space / Enter on the keyboard, and what Bluetooth remotes and
 // selfie buttons usually send (volume up, play/pause).
@@ -38,6 +41,8 @@ function createMic(env) {
   let on = false;
   let session = null;      // { finals, interim, error, delivered, startedAt, lastSpeechAt, reason }
   let silenceTimer = null, limitTimer = null;
+  let nextSessionId = 1;
+  let lastDelivered = { text: '', at: -Infinity };
 
   const textOf = s => (s.finals.join(' ') + s.interim).trim();
   function clearTimers() { clearT(silenceTimer); clearT(limitTimer); silenceTimer = limitTimer = null; }
@@ -48,7 +53,13 @@ function createMic(env) {
     s.delivered = true;
     if (s.error && s.error !== 'aborted') { if (env.onError) env.onError(s.error); return; }
     const text = textOf(s);
-    if (text && env.onText) env.onText(text);
+    const key = text.toLowerCase().replace(/\s+/g, ' ');
+    if (text && key === lastDelivered.text && now() - lastDelivered.at < REPEAT_MS) return;
+    if (text) lastDelivered = { text: key, at: now() };
+    // Every final result's alternatives ([{ transcript, confidence }], best first); unfinished words last.
+    const alts = s.alts.slice();
+    if (s.interim.trim()) alts.push([{ transcript: s.interim.trim(), confidence: 1 }]);
+    if (text && env.onText) env.onText(text, alts);
     else if (!text && env.onError && s.reason !== 'cancel') env.onError('no-speech');
   }
 
@@ -60,30 +71,38 @@ function createMic(env) {
   function start() {
     if (on || !env.SpeechRec) return false;
     if (env.beforeStart) env.beforeStart();
-    const s = { finals: [], interim: '', error: null, delivered: false, startedAt: now(), lastSpeechAt: now(), reason: '' };
+    const s = { id: nextSessionId++, finals: [], alts: [], interim: '', error: null, delivered: false, startedAt: now(), lastSpeechAt: now(), reason: '' };
     const r = new env.SpeechRec();
     r.lang = env.lang ? env.lang() : 'hi-IN';
     r.continuous = true;
     r.interimResults = true;
-    r.maxAlternatives = 1;
+    r.maxAlternatives = 5;   // misheard names: the app scores every alternative (voice/reading.js)
     r.onresult = e => {
+      if (s.delivered) return;                 // a late result of a finished session
       s.finals = [];
+      s.alts = [];
       s.interim = '';
       for (let i = 0; i < e.results.length; i++) {
         const res = e.results[i];
         const piece = String(res[0].transcript || '').trim();
         if (!res.isFinal) { s.interim += ' ' + piece; continue; }
+        const alts = [];
+        for (let a = 0; a < (res.length || 1); a++) {
+          const alt = res[a];
+          if (alt && String(alt.transcript || '').trim()) alts.push({ transcript: String(alt.transcript).trim(), confidence: Number(alt.confidence) || 0 });
+        }
         // Some Android builds repeat earlier text in each new final result: keep the longer one.
         const last = s.finals[s.finals.length - 1];
-        if (last && piece.toLowerCase().startsWith(last.toLowerCase())) s.finals[s.finals.length - 1] = piece;
-        else if (piece) s.finals.push(piece);
+        if (last && piece.toLowerCase().startsWith(last.toLowerCase())) { s.finals[s.finals.length - 1] = piece; s.alts[s.alts.length - 1] = alts; }
+        else if (piece) { s.finals.push(piece); s.alts.push(alts); }
       }
       s.lastSpeechAt = now();
       if (on && session === s) armSilence(s);   // silence is counted from the last recognised speech
       if (env.onLive) env.onLive(textOf(s));
     };
-    r.onerror = e => { s.error = e && e.error; };
+    r.onerror = e => { if (!s.delivered) s.error = e && e.error; };
     r.onend = () => {
+      if (s.delivered) return;                 // a second onend for the same session
       if (session === s && on) {
         // The browser stopped by itself (silence, ~60 s, network): an automatic stop, never a restart.
         on = false;
@@ -137,7 +156,7 @@ function createMic(env) {
     return true;
   }
 
-  return { start, stop, toggle, press, release, key, isOn: () => on, settings };
+  return { start, stop, toggle, press, release, key, isOn: () => on, settings, sessionId: () => (session ? session.id : null) };
 }
 
-export { createMic, isToggleKey, isRemoteKey, DEFAULTS, SILENCE_CHOICES, LIMIT_CHOICES };
+export { createMic, isToggleKey, isRemoteKey, DEFAULTS, SILENCE_CHOICES, LIMIT_CHOICES, REPEAT_MS };

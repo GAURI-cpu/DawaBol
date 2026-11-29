@@ -16,6 +16,7 @@ import { renderNewItem } from '../stock/newitem.js';
 import { newSheetConfirmCard } from '../stock/sheet.js';
 import { renderStockIn } from '../stock/stockin.js';
 import { billTotal, findLine, lineAmount, packsNeeded, removeLine, setQty } from '../../state/bill.js';
+import { dropStaleQuestions } from '../../state/sale.js';
 import { state, ui } from '../../state/store.js';
 import { Button, Chip, EmptyState, NumberPad, fill } from '../../ui/components/index.js';
 import { $, CHEVRON_DOWN, WARN_ICON, button, clear, el, enqueue, svgIcon } from '../../ui/dom.js';
@@ -30,6 +31,7 @@ import { handleText } from '../../voice/commands.js';
 export let shownQuestions = 0;
 
 export function render() {
+  dropStaleQuestions(state);     // a question of a sale already saved / cancelled is never shown again
   renderSteps();
   renderBill();
   renderQuestions();

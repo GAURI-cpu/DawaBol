@@ -14,10 +14,13 @@
  *   voice.speak('Bill saved');                                   // neutral
  *   voice.speak('Pan-D expires in 18 days', { sensitive: true }); // sensitive
  *   voice.speak([{ text: 'Total ₹69.' }, { text: 'Caution: paracetamol twice', sensitive: true }]);
+ *   voice.clear();                                              // stop speaking, nothing left queued
+ * The previous reply is always cancelled first, and the same text is never said twice within 3 s.
  */
 const MODES = ['normal', 'discreet', 'silent'];
 const MODE_KEY = 'pharmi_voiceMode';
 const BEEP_KEY = 'pharmi_beep';
+const REPEAT_MS = 3000;   // the same reply is not spoken twice within 3 s
 
 function createVoice(env) {
   env = env || {};
@@ -71,15 +74,28 @@ function createVoice(env) {
     return did;
   }
 
+  // The last reply said aloud: the same text within REPEAT_MS is never said again (a re-render, a tab change,
+  // a late duplicate event). clear() forgets it.
+  const now = env.now || (() => Date.now());
+  let last = { text: '', at: -Infinity };
   function say(text) {
     const synth = env.synth, Utterance = env.Utterance;
     if (!text || !synth || !Utterance) return false;
     if (env.isListening && env.isListening()) return false;          // never talk over the chemist
-    synth.cancel();
+    const key = String(text).trim();
+    if (key === last.text && now() - last.at < REPEAT_MS) return false;
+    synth.cancel();                                                   // one reply at a time: nothing queued behind it
     const u = new Utterance(env.prepare ? env.prepare(text) : text);
     if (env.configure) env.configure(u);
     synth.speak(u);
+    last = { text: key, at: now() };
     return true;
+  }
+
+  // Stop what is being said and anything queued, and forget the last reply (Next customer, Undo, Cancel, mic on).
+  function clear() {
+    last = { text: '', at: -Infinity };
+    try { if (env.synth && typeof env.synth.cancel === 'function') env.synth.cancel(); } catch (e) { /* nothing to stop */ }
   }
 
   // speak(text, { sensitive }) or speak([{ text, sensitive, speech }, ...]).
@@ -110,7 +126,7 @@ function createVoice(env) {
     return result;
   }
 
-  return { speak, beep, setMode, getMode: () => mode, setBeep, getBeep: () => beepOn, MODES };
+  return { speak, clear, beep, setMode, getMode: () => mode, setBeep, getBeep: () => beepOn, MODES };
 }
 
-export { createVoice, MODES };
+export { createVoice, MODES, REPEAT_MS };

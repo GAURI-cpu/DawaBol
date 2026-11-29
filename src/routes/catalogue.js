@@ -4,15 +4,25 @@
 'use strict';
 const { store, SCHEMA_VERSION, freshDb, saveNow } = require('../db/store');
 const { buildIndexes } = require('../services/indexes');
+const { resetDemo } = require('../services/shops');
 const { HttpError } = require('../http/validate');
 
 function register(r) {
-  // GET /api/health
-  r.get('/api/health', () => ({ ok: true, source: store.db.source, stockCount: store.db.stock.length,
-    billCount: store.db.bills.length, schemaVersion: SCHEMA_VERSION, ai: !!process.env.GEMINI_API_KEY }));
+  // GET /api/health — public (no sign-in): says nothing about any shop's data
+  r.get('/api/health', () => ({ ok: true, schemaVersion: SCHEMA_VERSION, ai: !!process.env.GEMINI_API_KEY }));
 
-  // POST /api/reset — rebuild from the source files, clear bills and aliases (shop details are kept)
+  // GET /api/shop — the signed-in shop's stock source and counts
+  r.get('/api/shop', () => ({ source: store.db.source, stockCount: store.db.stock.length, billCount: store.db.bills.length,
+    demo: !!store.shop.demo }));
+
+  // POST /api/reset — rebuild from the source files, clear bills and aliases (shop details are kept).
+  // In the demo shop: back to the demo stock (Settings → "Reset demo shop").
   r.post('/api/reset', async () => {
+    if (store.shop.demo) {
+      const db = await resetDemo();
+      console.log(`[reset] demo shop reset: ${db.stock.length} medicines`);
+      return { ok: true, demo: true, source: db.source, stockCount: db.stock.length };
+    }
     const keepSettings = store.db.settings;
     store.db = freshDb();
     store.db.settings = keepSettings || store.db.settings;

@@ -13,7 +13,7 @@ import { addFromSegment, findLine, setQty } from '../../state/bill.js';
 import { state, ui } from '../../state/store.js';
 import { showToast } from '../../ui/components/index.js';
 import { $ } from '../../ui/dom.js';
-import { shortName } from '../../ui/format.js';
+import { displayName, shortName } from '../../ui/format.js';
 
 /* ================================================================ *
  * Questions
@@ -22,7 +22,7 @@ import { shortName } from '../../ui/format.js';
 // Ask how many of a line (unless already asked).
 export function askQty(line, first) {
   if (state.questions.some(q => q.type === 'qty' && q.lineKey === line.key)) return;
-  const q = { id: ui.nextQuestionId++, type: 'qty', lineKey: line.key };
+  const q = { id: ui.nextQuestionId++, saleId: state.saleId, type: 'qty', lineKey: line.key };
   if (first) state.questions.unshift(q); else state.questions.push(q);
 }
 
@@ -36,6 +36,12 @@ export function promptFor(q) {
     if (line.item.pack === 'strip') return t('askQtyStrip', { name });
     return t('askQty', { name });
   }
+  if (q.type === 'name') {
+    const s = q.segment || {};
+    if (s.qtyMissing) return t('askName');
+    return t(s.unit === 'tab' ? 'askNameQtyTab' : 'askNameQtyPack', { n: String(s.qty) });
+  }
+  if (q.unsure && q.options && q.options.length) return t('confirmMatch', { name: displayName(q.options[0]) });
   if (q.company) return t(q.company.bare ? 'companyAsk' : 'companyStock', { name: q.company.name, n: q.company.inStock });
   if (q.salt) return t('saltChoose', { salt: q.salt.label });
   if (q.type === 'choose') {
@@ -77,6 +83,27 @@ export async function learnAlias(segment, item) {
   if (res.status === 201) showToast(t('learned', { spoken, name: shortName(item) }), 'ok');
 }
 
+// "Kaunsi dawai?" answered: the medicine said now gets the quantity said before ("do patte" … "Dolo 650").
+// Another bare quantity ("teen") replaces the one kept. Returns true when answered.
+export async function answerName(q, text) {
+  if (/^(skip|chhodo|chodo|chhodein|chhodiye|rehne do|jane do|nahi|cancel)$/.test(P.normalize(text))) { dropQuestion(q); return true; }
+  const said = P.parseOrder(text);
+  if (!said.length) return false;
+  if (said.every(s => s.needName)) {
+    const last = said[said.length - 1];
+    if (last.qtyMissing) return false;
+    q.segment = Object.assign({}, q.segment, { qty: last.qty, unit: last.unit, qtyMissing: false });
+    return true;
+  }
+  dropQuestion(q);
+  const named = said.filter(s => !s.needName);
+  const first = named[0];
+  if (first.qtyMissing && q.segment && !q.segment.qtyMissing) Object.assign(first, { qty: q.segment.qty, unit: q.segment.unit, qtyMissing: false });
+  const { addSegments } = await import('./order.js');
+  await addSegments(named);
+  return true;
+}
+
 // Try to answer the first pending question with what was said. Returns true if it was answered.
 export async function answerQuestion(q, text) {
   if (q.type === 'qty') {
@@ -93,6 +120,20 @@ export async function answerQuestion(q, text) {
     return true;
   }
   if (q.type === 'doctor' || q.type === 'customer') return answerPersonQuestion(q, text);
+  if (q.type === 'name') return answerName(q, text);
+  // An unsure match: "haan" takes the best guess, "nahi" drops it (nothing is added).
+  if (q.unsure) {
+    if (P.detectCommand(text) === 'confirm') {
+      const done = await chooseOption(q, q.options[0]);
+      return done === 'done' ? 'done' : true;
+    }
+    if (/^(nahi|nahin|na|no|galat|galat hai|yeh nahi|ye nahi|nahi yeh nahi)$/.test(P.normalize(text).replace(/[,.;]/g, ' ').replace(/\s+/g, ' ').trim())) {
+      if (q.target === 'check' || q.target === 'sheet') { await skipQuestion(q); return 'done'; }
+      dropQuestion(q);
+      showToast(t('matchDropped', { name: q.segment && q.segment.spokenName || '' }), 'info');
+      return true;
+    }
+  }
   // choose / notfound
   if (/^(skip|chhodo|chodo|chhodein|chhodiye|rehne do|jane do)$/.test(P.normalize(text))) {
     if (q.target === 'check' || q.target === 'sheet') { await skipQuestion(q); return 'done'; }

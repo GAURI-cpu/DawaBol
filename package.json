@@ -1,7 +1,7 @@
 {
   "name": "pharmi",
   "version": "1.0.0",
-  "description": "Pharmi — voice-first billing for Indian chemist shops (submitted in Round 1 as DawaBol). Node built-ins only.",
+  "description": "Pharmi — the chemist's voice assistant. Pharmi is a voice-first assistant for Indian chemist shops: it tracks stock and expiry from deliveries, checks prescriptions, totals every sale with or without a bill, and answers questions in Hindi, Hinglish and English. (Submitted in Round 1 as DawaBol.) Node built-ins only.",
   "private": true,
   "license": "MIT",
   "engines": { "node": ">=20" },

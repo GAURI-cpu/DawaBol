@@ -48,7 +48,7 @@ export async function addCheckItems(text) {
       unit: sg.unit, status: r.status, availability: r.availability || null, chosenAlt: null };
     state.check.rows.push(row);
     if (r.status === 'choose') {
-      const q = { id: ui.nextQuestionId++, type: 'choose', target: 'check', rowKey: row.key, segment: sg, options: r.options };
+      const q = { id: ui.nextQuestionId++, saleId: state.saleId, type: 'choose', target: 'check', rowKey: row.key, segment: sg, options: r.options, unsure: !!r.unsure };
       if (r.salt) q.salt = { name: r.salt, label: titleCase(r.salt) + (sg.strength ? ' ' + sg.strength : ''), total: r.options.length };
       state.questions.push(q);
     }
@@ -172,7 +172,7 @@ export async function answerBatch(x) {
   if (res.status !== 200) { showToast(res.data.error || t('error'), 'error'); return; }
   const r = res.data.results[0];
   if (r.status === 'choose') {
-    const q = { id: ui.nextQuestionId++, type: 'choose', target: 'batch', segment: { spokenName: x.spokenName, strength: x.strength || '' }, options: r.options };
+    const q = { id: ui.nextQuestionId++, saleId: state.saleId, type: 'choose', target: 'batch', segment: { spokenName: x.spokenName, strength: x.strength || '' }, options: r.options };
     state.questions.unshift(q);
     render();
     return say(spokenPrompt(q));

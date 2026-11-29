@@ -17,7 +17,8 @@ import { render } from './screens/counter/render.js';
 import { getBill } from './screens/counter/snapshot.js';
 import { withUndo } from './screens/counter/undo.js';
 import { loadPanel, setupPanel } from './screens/panel.js';
-import { setupSettings } from './screens/settings.js';
+import { setupAuth, signOut } from './screens/auth.js';
+import { loadSettings, setupSettings } from './screens/settings.js';
 import { startSplash } from './screens/splash.js';
 import { loadPurchases, loadStock, setStockPane, setupStock } from './screens/stock/list.js';
 import { confirmNewItem } from './screens/stock/newitem.js';
@@ -27,7 +28,7 @@ import { cancelStockIn, confirmStockIn } from './screens/stock/stockin.js';
 import { addCsvRows, cancelCsv, onCsvFile, saveAddForm, toggleAddForm } from './screens/stock/tools.js';
 import { loadToday, setupToday } from './screens/today.js';
 import { API } from './services/api.js';
-import { state, ui } from './state/store.js';
+import { emit, state, ui } from './state/store.js';
 import { closeSheets, setSheetHook, setupSheets } from './ui/components/index.js';
 import { $, enqueue } from './ui/dom.js';
 import { setView, setupShell } from './ui/shell.js';
@@ -36,7 +37,7 @@ import { handleText, undoCmd } from './voice/commands.js';
 import { openHelp } from './voice/help.js';
 import { micCtl, setMicUI, setupMic } from './voice/mic.js';
 import { renderVoiceControls, setupVoiceControls } from './voice/mode.js';
-import { say, showHeard } from './voice/reply.js';
+import { say, showHeard, stopSpeaking } from './voice/reply.js';
 import { setTyping, setupTyping } from './voice/typing.js';
 
 const on = (id, fn) => $(id).addEventListener('click', fn);
@@ -46,7 +47,7 @@ function wireCounter() {
   on('btn-next', queued(goCheckout));
   on('btn-back', () => goBill());
   on('btn-confirm', queued(confirmBill));
-  on('btn-cancel', queued(() => { withUndo(t('billCleared'), resetBill); say('', true); }));
+  on('btn-cancel', queued(() => { stopSpeaking(); withUndo(t('billCleared'), resetBill); say('', true); }));
   on('btn-new', queued(() => { resetBill(); say('', true); showHeard(''); }));
   on('btn-print', queued(printBill));
   on('btn-check-close', queued(() => {
@@ -129,6 +130,9 @@ async function init() {
   setupSettings();
   setupPanel();
   setupScan();
+  // A session that ends while working: sign in again, the sale stays, the tabs reload their data.
+  setupAuth({ refresh: () => { loadSettings(); loadTopSellers(); loadSaltNames(); loadSheet(); refreshBadge(); loadPanel(); emit('stock'); emit('sales'); } });
+  on('btn-signout-side', () => signOut());
   document.addEventListener('pharmi:view', onView);
   document.addEventListener('pharmi:lang', onLang);
   render();

@@ -1,13 +1,15 @@
 /*
  * screens/settings.js — Settings, at the bottom of the Today tab ("settings kholo" scrolls here):
  *   shop details (printed on every bill) · theme (dark / light / auto) · voice and mic (kept on this device) · your data
- *   (export all data as JSON, import it back, automatic daily backups, reset demo data).
+ *   (export all data as JSON, import it back, automatic daily backups, reset demo data) · the shop account (sign out).
  */
 import { applyLang, getSpeechLang, setSpeechLang, t } from '../i18n/index.js';
 import { resetBill } from './counter/flow.js';
 import { autoSave } from './counter/quick.js';
 import { render } from './counter/render.js';
+import { signOut } from './auth.js';
 import { api, download } from '../services/api.js';
+import { account, onAccount } from '../services/session.js';
 import { pref, setPref } from '../state/prefs.js';
 import { emit, state } from '../state/store.js';
 import { Button, Card, confirmSheet, fill, showToast } from '../ui/components/index.js';
@@ -17,8 +19,8 @@ import { feedback } from '../voice/commands.js';
 import { micCtl, micMode, setMicUI } from '../voice/mic.js';
 
 export const SETTING_FIELDS = ['shopName', 'address', 'phone', 'drugLicenceNo', 'gstin', 'upiId', 'defaultGstRate', 'paper'];
-// "Load demo shop details": only name and address; licence, GSTIN and UPI stay for the shop to fill.
-export const DEMO_SHOP = { shopName: 'Shivam Pharma', address: 'Tohana, Haryana' };
+// "Load demo shop details": only name and address (the signed-in shop's name); licence, GSTIN and UPI stay for the shop to fill.
+export const demoShopDetails = () => ({ shopName: (account && account.shopName) || 'Demo Pharmacy', address: 'Tohana, Haryana' });
 
 export async function loadSettings() {
   const res = await api('/api/settings');
@@ -93,7 +95,8 @@ function buildSettings() {
   grid.appendChild(field('paper', 'setPaper', select('set-paper', [['A5', 'A5'], ['80mm', '80 mm']])));
   const shop = Card({ title: t('settingsTitle'), id: 'settings-card', className: 'settings-card', children: [
     Button({ label: t('demoShop'), i18n: 'demoShop', variant: 'secondary', size: 'sm', id: 'btn-demo-shop', direct: true, onClick: () => {
-      Object.keys(DEMO_SHOP).forEach(k => { const i = $('set-' + k); if (i) i.value = DEMO_SHOP[k]; });
+      const details = demoShopDetails();
+      Object.keys(details).forEach(k => { const i = $('set-' + k); if (i) i.value = details[k]; });
       showToast(t('demoShopDone'), 'ok');
     } }),
     grid, note('gstNote'),
@@ -144,10 +147,31 @@ function buildSettings() {
   ] });
   data.querySelector('.card-title').dataset.i18n = 'yourData';
 
+  // The signed-in shop, and Sign out (on every screen size; the desktop sidebar has one too).
+  const who = el('p', 'hint', '');
+  who.id = 'account-line';
+  const accountCard = Card({ title: t('shopAccount'), id: 'account-card', children: [
+    who,
+    Button({ label: t('signOut'), i18n: 'signOut', variant: 'secondary', block: true, id: 'btn-signout', direct: true, onClick: () => signOut() })
+  ] });
+  accountCard.querySelector('.card-title').dataset.i18n = 'shopAccount';
+
   const about = el('p', 'hint about');
   about.textContent = t('aboutText');
   about.dataset.i18n = 'aboutText';
-  fill($('settings-root'), shop, look, voice, data, about);
+  fill($('settings-root'), shop, look, voice, data, accountCard, about);
+  renderAccount();
+}
+
+// "Gupta Medical · signed in as 98765…", and in the demo shop the reset button says "Reset demo shop".
+function renderAccount() {
+  const line = $('account-line');
+  if (line) line.textContent = account ? t('shopAccountLine', { name: account.shopName, username: account.username }) : '';
+  const reset = $('btn-reset');
+  if (reset) {
+    const span = reset.querySelector('span:last-child');
+    if (span) { span.dataset.i18n = account && account.demo ? 'resetDemoShop' : 'reset'; span.textContent = t(span.dataset.i18n); }
+  }
 }
 
 async function importFile(input) {
@@ -169,11 +193,14 @@ async function importFile(input) {
 
 // Reset demo data: asks first (it deletes every bill). The daily backup is the way back.
 async function resetDemo() {
-  const ok = await confirmSheet({ title: t('reset'), text: t('resetConfirm'), confirmLabel: t('reset'), danger: true });
+  const demo = !!(account && account.demo);
+  const label = t(demo ? 'resetDemoShop' : 'reset');
+  const ok = await confirmSheet({ title: label, text: t(demo ? 'resetDemoConfirm' : 'resetConfirm'), confirmLabel: label, danger: true });
   if (!ok) return;
   const res = await api('/api/reset', { method: 'POST' });
   if (res.status !== 200) { showToast(res.data.error || t('error'), 'error'); return; }
   resetBill();
+  if (res.data.demo) await loadSettings();     // the demo shop's name and details are back too
   showToast(t('resetDone'), 'ok');
   emit('stock'); emit('sales');
 }
@@ -204,6 +231,8 @@ export function setupCounterSettings() {
 }
 
 export function setupSettings() {
+  onAccount(renderAccount);
+  document.addEventListener('pharmi:lang', renderAccount);
   buildSettings();
   applyLang($('settings-root'));
   setupCounterSettings();

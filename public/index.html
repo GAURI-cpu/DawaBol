@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#03120D">
-  <meta name="description" content="Pharmi — the chemist speaks, the bill is done. Voice billing in Hindi, Hinglish and English for Indian chemist shops.">
+  <meta name="description" content="Pharmi is a voice-first assistant for Indian chemist shops: it tracks stock and expiry from deliveries, checks prescriptions, totals every sale with or without a bill, and answers questions in Hindi, Hinglish and English.">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <title>Pharmi — voice billing for chemists</title>
+  <title>Pharmi — the chemist's voice assistant</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
@@ -32,7 +32,7 @@
 
     <!-- ============ Sidebar (desktop): logo, the 4 tabs (the same nav as the phone's bottom bar), voice / language / theme ============ -->
     <div class="sidebar-bg" aria-hidden="true"></div>
-    <div class="sidebar-brand"><svg class="logo logo-md" viewBox="0 0 120 120" aria-hidden="true"><circle class="logo-bg" cx="60" cy="60" r="60"/><rect class="logo-fg" x="40" y="30" width="20" height="60" rx="5"/><rect class="logo-fg" x="20" y="50" width="60" height="20" rx="5"/><path class="logo-wave" d="M88 46a20 20 0 0 1 0 28M98 36a34 34 0 0 1 0 48"/></svg><span class="brand-name">Pharmi</span></div>
+    <div class="sidebar-brand"><svg class="logo logo-md" viewBox="0 0 120 120" aria-hidden="true"><circle class="logo-bg" cx="60" cy="60" r="60"/><rect class="logo-fg" x="40" y="30" width="20" height="60" rx="5"/><rect class="logo-fg" x="20" y="50" width="60" height="20" rx="5"/><path class="logo-wave" d="M88 46a20 20 0 0 1 0 28M98 36a34 34 0 0 1 0 48"/></svg><span class="brand-text"><span class="brand-name">Pharmi</span><span id="sidebar-shop" class="sidebar-shop"></span></span></div>
     <div class="sidebar-tools">
       <p class="tools-label" data-i18n="voiceReplies">Voice replies</p>
       <div class="segmented seg-sm" role="group" aria-label="Voice replies" data-i18n-aria="voiceReplies">
@@ -53,6 +53,7 @@
             <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
           </button>
       </div>
+  <button type="button" id="btn-signout-side" class="btn btn-text btn-sm sidebar-signout"><span data-i18n="signOut">Sign out</span></button>
     </div>
 
     <!-- ============ Header: logo + Pharmi (phone / tablet); shop name + screen title (desktop) ============ -->
@@ -447,7 +448,7 @@
         <img class="capsules splash-art" src="/img/capsules.svg" alt="" width="260" height="200">
         <svg class="logo splash-logo" viewBox="0 0 120 120" aria-hidden="true"><circle class="logo-bg" cx="60" cy="60" r="60"/><rect class="logo-fg" x="40" y="30" width="20" height="60" rx="5"/><rect class="logo-fg" x="20" y="50" width="60" height="20" rx="5"/><path class="logo-wave" d="M88 46a20 20 0 0 1 0 28M98 36a34 34 0 0 1 0 48"/></svg>
         <p class="splash-name">Pharmi</p>
-        <p class="splash-tag" data-i18n="splashTag">The chemist speaks, the bill is done.</p>
+        <p class="splash-tag" data-i18n="splashTag">Stock, expiry, prescriptions and sales — just by speaking.</p>
         <p id="splash-morning" class="splash-morning" hidden></p>
         <div id="splash-loading" class="splash-loading"><span class="spinner" aria-hidden="true"></span><span data-i18n="loadingMeds">Loading medicines…</span></div>
         <div id="splash-error" class="splash-error" hidden>
@@ -458,6 +459,8 @@
       </div>
     </div>
     <div id="onboarding" class="onboarding" role="dialog" aria-modal="true" aria-labelledby="ob-title" hidden></div>
+    <!-- Sign in / create a shop account (screens/auth.js): after the splash when not signed in, and when a session ends -->
+    <div id="auth" class="onboarding auth" role="dialog" aria-modal="true" aria-labelledby="auth-title" hidden></div>
   </div>
 
   <!-- What gets printed: filled just before window.print() -->

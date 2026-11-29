@@ -33,7 +33,7 @@ export async function startStockIn(segments) {
     if (!candidates) return;
     const d = P.decide(candidates, segment);
     if (d.status === 'ok') addStockInLine(d.item, segment, false);
-    else if (d.status === 'choose') state.questions.push({ id: ui.nextQuestionId++, type: 'choose', target: 'stockin', segment, options: d.options });
+    else if (d.status === 'choose') state.questions.push({ id: ui.nextQuestionId++, type: 'choose', target: 'stockin', segment, options: d.options, unsure: !!d.unsure });
     else {
       showToast(t('notFound', { name: segment.spokenName }), 'warn');
       if (d.options && d.options.length) {

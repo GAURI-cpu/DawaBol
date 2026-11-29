@@ -12,7 +12,7 @@
  *   //     { spokenName: 'pan d', strength: '',  qty: 1, unit: 'pack', ... }]
  */
 export { normalize, transliterate } from './text.js';
-export { split, readSegment, parse, readDosage, detectDoseFor, detectDiscount, detectPayment, detectDoctor,
+export { split, splitPieces, parseOrder, readSegment, parse, readDosage, detectDoseFor, detectDiscount, detectPayment, detectDoctor,
   detectCommand, decide, pickOption } from './order.js';
 export { detectCustomer, detectRepeat, detectQuery, detectStockIn, detectNewItem } from './shop.js';
 export { phon, similarity, matchSaltName, isSaltName, matchCompany, readNumber } from './fuzzy.js';
@@ -20,3 +20,5 @@ export { detectCounter, detectVoiceMode, detectCheck, planCheckToBill } from './
 export { parseSheetRow, parseExpiry, detectSheetCommand } from './sheet.js';
 export { routeCommand, helpGroups, createConfirm, shareLink, VOICE_COMMANDS, ARG_COMMANDS } from './commands.js';
 export { parseInvoice, normalizeExpiry, readAmount, rowsTotal, totalsMatch, linesFromPdfItems, linesFromOcr } from './invoice.js';
+export { respell, chooseReading, scoreReading, readingDecisions } from './reading.js';
+export { matchConfidence, rankOf, SURE_MATCH, MATCH_MIN, MIN_NAME_LETTERS } from './order.js';

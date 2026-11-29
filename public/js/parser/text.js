@@ -41,6 +41,14 @@ export const UNIT_WORDS = {};
 export const FILLER_WORDS = new Set(['ka', 'ki', 'ke', 'de', 'dena', 'dedo', 'dijiye', 'chahiye', 'chahie',
   'bhai', 'bhaiya', 'please', 'wala', 'wali', 'wale', 'vala', 'vali', 'vale', 'the', 'of', 'mg']);
 
+// Words said around an order that are never part of a medicine's name ("dolo do patte sir", "bas", "jaldi").
+// They are left out of the spoken name, never start a new item, and a segment made only of them has no name.
+export const ORDER_NOISE = new Set(['sir', 'madam', 'mam', 'maam', 'bhi', 'lo', 'le', 'lena', 'lijiye', 'jaldi', 'zara', 'jara',
+  'thoda', 'yaar', 'yar', 'boss', 'ji', 'haan', 'han', 'acha', 'accha', 'achha', 'ok', 'okay', 'hai', 'hain', 'ho', 'toh',
+  'bas', 'abhi', 'aap', 'mujhe', 'muje', 'hume', 'humein', 'hamein', 'dawai', 'dawa', 'dawaai', 'davai', 'medicine', 'liye',
+  'tak', 'bhej', 'bhejo', 'rakh', 'rakho', 'karo', 'kar', 'kardo', 'dijiye', 'dena', 'de', 'dedo', 'chahiye', 'chahie', 'wala',
+  'wali', 'wale', 'vala', 'vali', 'vale', 'ek', 'aur', 'please', 'plz', 'bhaiya', 'bhai', 'uncle', 'aunty', 'didi']);
+
 // Words that separate one medicine from the next ("और" becomes "aur" after transliteration).
 export const SPLIT_WORDS = new Set(['aur', 'and', 'और', 'phir', 'fir', 'plus', 'saath']);
 
@@ -320,6 +328,12 @@ export function isDigits(w) { return /^\d+(\.\d+)?$/.test(w); }
 // True when a word names part of the medicine (not a number, unit or filler).
 export function isNameWord(w) {
   return !!w && !isDigits(w) && !(w in NUMBER_WORDS) && !(w in UNIT_WORDS) && !FILLER_WORDS.has(w);
+}
+
+// True when a word can be part of a medicine's name in an order: not a number (word or digits, any
+// spelling such as "tees" or "sau"), unit, filler or order noise ("sir", "jaldi", "bhi").
+export function isOrderNameWord(w) {
+  return isNameWord(w) && !ORDER_NOISE.has(w) && NUMBER_VALUES[w] === undefined;
 }
 
 // The value of a number word or digits, or null.

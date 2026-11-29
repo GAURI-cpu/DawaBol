@@ -1,10 +1,12 @@
 /*
- * screens/splash.js — start-up: the splash waits for the server (Retry after 10 s), shows the morning
- * message (greeting, shop name, what needs attention today), then
+ * screens/splash.js — start-up: the splash waits for the server (Retry after 10 s), then
+ *   not signed in: the sign-in screen (screens/auth.js), then straight on (no morning message);
+ *   signed in: the morning message (greeting, shop name, what needs attention today);
  *   first run only: 3 cards, each skippable — language · mic test with "Dolo 650" · shop name — then Counter.
  */
 import * as P from '../parser/index.js';
 import { LANGS, getLang, setLang, t } from '../i18n/index.js';
+import { loadMe, requireSignIn } from './auth.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { API, api } from '../services/api.js';
 import { state, ui } from '../state/store.js';
@@ -61,6 +63,15 @@ function morningMessage(summary) {
 }
 
 async function ready() {
+  if (!(await loadMe())) {
+    $('splash').hidden = true;
+    await requireSignIn();
+    await loadSettings();
+    const sum = await api('/api/alerts/summary');
+    if (sum.status === 200) setBadge(sum.data.badge);
+    if (!isOnboarded()) return startOnboarding();
+    return finish();
+  }
   await loadSettings();
   const sum = await api('/api/alerts/summary');
   const summary = sum.status === 200 ? sum.data : null;

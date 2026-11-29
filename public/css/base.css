@@ -54,6 +54,8 @@ a { color: var(--primary); }
 .title-block { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: var(--lh-tight); }
 .brand-line { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
 .shop-line { display: none; font-size: var(--fs-sm); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Phones / tablets: the signed-in shop's name next to "Pharmi" */
+.brand-line .shop-line:not(:empty) { display: block; min-width: 0; }
 .page-title { font-family: var(--font); font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink-soft);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar .saved-pill { display: none; }
@@ -93,6 +95,10 @@ a { color: var(--primary); }
 .mic-dock { position: absolute; left: 0; right: 0; bottom: 100%; display: flex; flex-direction: column; align-items: center; gap: var(--sp-1);
   padding: var(--sp-2) var(--sp-3) var(--sp-1); background: var(--dock-bg); border-top: 1px solid var(--divider);
   -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur)); }
+/* The dock's empty band never takes a tap meant for the Counter buttons under it: only its controls do. */
+.mic-dock { pointer-events: none; }
+.mic-dock > * { pointer-events: auto; }
+.caption:not(.show) { pointer-events: none; }
 .type-row { display: flex; gap: var(--sp-2); width: 100%; max-width: 560px; }
 .type-row input { flex: 1; min-width: 0; min-height: var(--tap); padding: 0 var(--sp-4); border: 1px solid var(--border-input); border-radius: var(--r-md);
   background: var(--surface-solid); color: var(--ink); }
@@ -161,6 +167,10 @@ a { color: var(--primary); }
     -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur)); }
   .sidebar-brand { display: flex; grid-area: brand; align-items: center; gap: var(--sp-3); padding: var(--sp-5) var(--sp-5) var(--sp-4); z-index: 1; }
   .sidebar-brand .brand-name { font-size: var(--fs-brand); }
+  .brand-text { display: flex; flex-direction: column; min-width: 0; line-height: var(--lh-tight); }
+  .sidebar-shop { font-size: var(--fs-sm); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar-signout { align-self: stretch; min-height: var(--tap); margin-top: var(--sp-1); border-top: 1px solid var(--divider); border-radius: 0; color: var(--ink-soft); }
+  .sidebar-signout:hover { color: var(--ink); }
   .sidebar-tools { display: flex; grid-area: tools; flex-direction: column; gap: var(--sp-2); margin: var(--sp-4); padding: var(--sp-3);
     border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); z-index: 1; }
   .tools-label { font-size: var(--fs-xs); font-weight: var(--fw-semi); color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -225,6 +235,14 @@ a { color: var(--primary); }
 .ob-dots { display: flex; justify-content: center; gap: var(--sp-2); }
 .ob-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--border); }
 .ob-dots span.on { background: var(--accent); }
+
+/* Sign in / create account: the first-run card look, light and dark */
+.auth-card { gap: var(--sp-3); }
+.auth-logo { width: 64px; height: 64px; align-self: center; }
+.auth-card .ob-title { text-align: center; }
+.auth-card .field input { width: 100%; }
+.auth-error { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--danger-line); border-radius: var(--r-md); background: var(--surface-sunk); color: var(--danger-ink); font-weight: var(--fw-medium); }
+.auth-demo { display: flex; flex-direction: column; gap: var(--sp-1); padding-top: var(--sp-3); border-top: 1px solid var(--divider); text-align: center; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

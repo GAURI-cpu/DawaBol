@@ -189,6 +189,9 @@ button.row-main:hover { background: var(--accent-soft); }
 .undo-toast { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--dock-h) + var(--sp-2)); z-index: var(--z-toast);
   display: flex; align-items: center; gap: var(--sp-2); width: calc(100% - var(--sp-5)); max-width: 440px; padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4);
   border-radius: var(--r-md); background: var(--surface-solid); color: var(--ok-ink); border: 1px solid var(--ok-line); box-shadow: var(--shadow-2); font-weight: var(--fw-semi); }
+.toast { pointer-events: none; }                 /* text only: taps go through to the buttons under it */
+.undo-toast { pointer-events: none; }            /* only its buttons take taps */
+.undo-btn { pointer-events: auto; }
 .undo-text { flex: 1; min-width: 0; }
 .undo-btn { min-height: var(--tap); padding: 0 var(--sp-3); border: 1px solid var(--border-btn); border-radius: var(--r-sm); background: transparent; color: var(--ink); font-weight: var(--fw-semi); cursor: pointer; }
 .undo-btn:hover { background: var(--accent-soft); }

@@ -10,7 +10,7 @@ import { sheetActive, state, ui } from '../state/store.js';
 import { showToast } from '../ui/components/index.js';
 import { $ } from '../ui/dom.js';
 import { handleText } from './commands.js';
-import { say, showCaption, showHeard, voiceOut } from './reply.js';
+import { say, showCaption, showHeard, stopSpeaking, voiceOut } from './reply.js';
 import { setTyping } from './typing.js';
 
 /* ================================================================ *
@@ -25,7 +25,7 @@ export const micCtl = SpeechRec ? Mic.createMic({
   SpeechRec,
   settings: () => ({ mode: micMode(), silenceMs: Number(pref('micSilence', '10')) * 1000, limitMs: Number(pref('micLimit', '60')) * 1000 }),
   lang: () => (getSpeechLang()),
-  beforeStart: () => { if (window.speechSynthesis) window.speechSynthesis.cancel(); },   // never talk over the chemist
+  beforeStart: () => stopSpeaking(),   // never talk over the chemist; nothing queued is said afterwards
   onLive: text => (ui.micTest ? ui.micTest.live(text) : showHeard(text)),
   onState: st => {
     state.listening = st.on;
@@ -33,7 +33,7 @@ export const micCtl = SpeechRec ? Mic.createMic({
     if (st.on) { $('mic-blocked').hidden = true; voiceOut.beep('start'); }
     else { voiceOut.beep('stop'); showCaption(); }
   },
-  onText: text => (ui.micTest ? ui.micTest.final(text) : handleText(text)),
+  onText: (text, alts) => (ui.micTest ? ui.micTest.final(text) : handleText(text, alts)),
   onError: code => {
     if (code === 'no-speech') return say(t('noSpeech'));
     if (code === 'not-allowed' || code === 'service-not-allowed') { $('mic-blocked').hidden = false; return; }
