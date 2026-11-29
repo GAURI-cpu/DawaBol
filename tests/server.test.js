@@ -370,6 +370,68 @@ const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     eq(top.every((x, i) => i === 0 || top[i - 1].sold >= x.sold), true, 'most sold first');
   });
 
+  // ---- Scan purchase bill: match → reviewed rows → stock batches ----
+  const P = require('../public/js/parser/index.js');
+  const scanned = P.parseInvoice(fs.readFileSync(path.join(__dirname, 'fixtures', 'invoice-clean.txt'), 'utf8'));
+  await test('purchase bill: each product is matched to the medicine list; an unknown one has no match', async () => {
+    const names = scanned.rows.map(r => r.name).concat(['XYZOVIT 100 TAB']);
+    const r = await call('POST', '/api/purchase-bills/match', { names });
+    eq(r.status, 200);
+    eq(r.data.results.slice(0, 3).map(x => x.matched && x.matched.id), ['M001', 'M005', 'M006'], 'Dolo 650, Pan-D, Telma 40');
+    eq(r.data.results[3].matched, null, 'unknown product');
+  });
+
+  const billBody = (extra) => ({
+    supplier: scanned.supplier, invoiceNo: scanned.invoiceNo, invoiceDate: scanned.invoiceDate, billTotal: scanned.billTotal,
+    rows: scanned.rows.map((r, i) => ({ ...r, itemId: ['M001', 'M005', 'M006'][i] }))
+      .concat([{ isNew: true, name: 'XYZOVIT 100 TAB', company: 'Xyz Labs', batch: 'XZ1', expiry: '2027-06', qty: 3, free: 0, mrp: 95, rate: 70, gst: 12 }]),
+    ...extra
+  });
+  let savedBill = null;
+  await test('purchase bill saved: stock += qty + free, batches keep MRP / rate / GST / supplier / invoice, new item created, reorder cleared', async () => {
+    await call('POST', '/api/reorder', { items: [{ name: 'Telma 40', id: 'M006', qty: 5 }] });
+    const before = { dolo: await stockOf('M001'), telma: await stockOf('M006') };
+    const r = await call('POST', '/api/purchase-bills', billBody());
+    eq(r.status, 201, 'saved: ' + JSON.stringify(r.data.error || ''));
+    savedBill = r.data;
+    eq([await stockOf('M001'), await stockOf('M006')], [before.dolo + 12, before.telma + 20], '10 + 2 free Dolo, 20 Telma');
+    const dolo = (await call('GET', '/api/stock/M001')).data;
+    const b = dolo.batches.find(x => x.batch === 'DL2411');
+    eq([b.qty >= 12, b.expiry, b.mrp, b.rate, b.gst, b.supplier, b.invoiceNo, b.invoiceDate],
+      [true, '2027-08', 33, 24.5, 12, 'SHIV DISTRIBUTORS PVT LTD', 'SD/2611/045', '2026-11-12'], 'batch facts');
+    eq(r.data.created.length, 1, 'one new medicine');
+    const made = (await call('GET', '/api/stock/' + r.data.created[0].id)).data;
+    eq([made.stock, made.price, made.maker, made.gstRate, made.batch], [3, 95, 'Xyz Labs', 12, 'XZ1'], 'new item');
+    eq((await call('GET', '/api/reorder')).data.items.some(x => x.id === 'M006'), false, 'Telma left the to-order list');
+    const purchase = (await call('GET', '/api/purchases/today')).data.purchases.find(p => p.invoiceNo === 'SD/2611/045');
+    eq([!!purchase, purchase.source, purchase.billTotal], [true, 'scan', 3998.4], 'purchase recorded');
+  });
+
+  await test('the same invoice again (supplier written differently) is rejected and nothing changes', async () => {
+    const before = await stockOf('M001');
+    const dup = await call('POST', '/api/purchase-bills', billBody({ supplier: 'Shiv Distributors Pvt. Ltd.', invoiceNo: 'sd/2611/045' }));
+    eq([dup.status, dup.data.code, dup.data.purchaseNo], [409, 'conflict', savedBill.purchase.purchaseNo]);
+    eq(await stockOf('M001'), before, 'stock unchanged');
+    eq((await call('GET', '/api/purchase-bills/check?supplier=SHIV%20DISTRIBUTORS&invoiceNo=x')).data.duplicate, null, 'other invoice is fine');
+  });
+
+  await test('purchase bill: bad rows are refused before anything changes; batches feed expiry alerts and FEFO prices', async () => {
+    const bad = await call('POST', '/api/purchase-bills', { supplier: 'A', invoiceNo: 'B1', rows: [{ itemId: 'M001', qty: 0 }, { name: 'X' }] });
+    eq([bad.status, /row 1/.test(bad.data.error), /row 2/.test(bad.data.error)], [400, true, true]);
+    eq((await call('POST', '/api/purchase-bills', { invoiceNo: 'B1', rows: [{ itemId: 'M001', qty: 1 }] })).status, 400, 'supplier needed');
+    // A batch of Pan-D that expires soon: it shows in Alerts, and Pan-D now sells at that batch's MRP (FEFO).
+    const soon = new Date();   // the end of this month: always within 30 days
+    const ym = `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, '0')}`;
+    const r = await call('POST', '/api/purchase-bills', { supplier: 'Near Expiry Traders', invoiceNo: 'NE-1',
+      rows: [{ itemId: 'M005', batch: 'PDSOON', expiry: ym, qty: 2, mrp: 205, rate: 150, gst: 12 }] });
+    eq(r.status, 201);
+    const a = (await call('GET', '/api/alerts')).data;
+    eq(a.expiry.soon.some(x => x.id === 'M005' && x.batch === 'PDSOON'), true, 'in the expiring-soon list');
+    eq((await call('GET', '/api/stock/M005')).data.price, 205, 'Pan-D sells at the first-expiring batch MRP');
+    const sale = await call('POST', '/api/bills', { type: 'quick', lines: [{ id: 'M005', qty: 1 }] });
+    eq([sale.data.lines[0].price, sale.data.lines[0].batch], [205, 'PDSOON'], 'billed from that batch at its MRP');
+  });
+
   // ---- Final integration: error shape, alerts, data safety ----
   await test('every error has the same JSON shape { error, code }', async () => {
     const a = await call('GET', '/api/nope');

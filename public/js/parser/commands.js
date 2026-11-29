@@ -27,6 +27,7 @@ export const VOICE_COMMANDS = [
   { action: 'expiry', group: 'stock', global: true, say: ['expiry batao', 'kya expire ho raha hai', 'expiry dikhao', 'expiry alert', 'alerts dikhao', 'alert dikhao', 'एक्सपायरी बताओ'] },
   { action: 'today', group: 'stock', global: true, say: ['aaj ka hisaab', 'aaj ka hisab', 'aaj ki sale', 'aaj ki bikri', 'today summary', 'today sales', 'आज का हिसाब'] },
   { action: 'check', group: 'stock', global: true, say: ['parchi check', 'parchi check karo', 'parchi dekho', 'stock check karo', 'kya kya hai', 'पर्ची चेक'] },
+  { action: 'scanBill', group: 'stock', global: true, say: ['purchase bill scan karo', 'bill ki photo lo', 'purchase bill scan', 'bill scan karo', 'invoice scan karo', 'purchase bill ki photo lo'] },
   { action: 'camera', group: 'camera', global: true, say: ['photo lo', 'photo khicho', 'scan karo', 'snap', 'parchi scan karo', 'band karo', 'camera kholo'] },
   { action: 'reset', group: 'screens', global: true, destructive: true, say: ['reset', 'reset karo', 'demo data reset karo', 'data reset karo'] },
   { action: 'tab', view: 'counter', group: 'screens', global: true, say: ['bill tab', 'bill kholo', 'total kholo', 'kitna hua kholo', 'counter kholo', 'बिल खोलो'] },
@@ -38,6 +39,9 @@ export const VOICE_COMMANDS = [
   { action: 'mode', mode: 'silent', group: 'voice', global: true, say: ['chup raho', 'silent', 'silent mode', 'awaaz band'] },
   { action: 'mode', mode: 'discreet', group: 'voice', global: true, say: ['dheere bolo', 'discreet', 'discreet mode', 'private mode'] },
   { action: 'mode', mode: 'normal', group: 'voice', global: true, say: ['bolna shuru karo', 'normal', 'normal mode', 'awaaz chalu'] },
+  { action: 'theme', theme: 'dark', group: 'voice', global: true, say: ['dark mode', 'dark theme', 'andhera mode', 'night mode'] },
+  { action: 'theme', theme: 'light', group: 'voice', global: true, say: ['light mode', 'light theme', 'roshni mode', 'day mode'] },
+  { action: 'theme', theme: 'auto', group: 'voice', global: true, say: ['auto theme', 'auto mode', 'theme auto karo'] },
   { action: 'help', group: 'help', global: true, say: ['kya kya bol sakte hain', 'kya kya bol sakte hai', 'help', 'madad', 'commands', 'kya bolun', 'मदद'] }
 ].map(c => Object.assign({}, c, { keys: c.say.map(x => phon(normalize(x))) }));
 
@@ -74,6 +78,7 @@ export function routeCommand(text) {
     const out = { action: best.action, global: !!best.global, destructive: !!best.destructive, score: Math.round(bestScore * 100) / 100 };
     if (best.view) out.view = best.view;
     if (best.mode) out.mode = best.mode;
+    if (best.theme) out.theme = best.theme;
     return out;
   }
   // Only a customer / doctor / payment / discount said on its own.
@@ -95,7 +100,7 @@ export function routeCommand(text) {
 // The help sheet: every command, grouped, with an example to say (or tap).
 export const HELP_GROUPS = ['sale', 'people', 'share', 'stock', 'screens', 'voice', 'camera', 'help'];
 export function helpGroups() {
-  const items = VOICE_COMMANDS.map(c => ({ action: c.action, view: c.view, mode: c.mode, group: c.group, example: c.say[0], also: c.say.slice(1, 3) }))
+  const items = VOICE_COMMANDS.map(c => ({ action: c.action, view: c.view, mode: c.mode, theme: c.theme, group: c.group, example: c.say[0], also: c.say.slice(1, 3) }))
     .concat(ARG_COMMANDS.map(c => ({ action: c.action, group: c.group, example: c.example, also: [] })));
   return HELP_GROUPS.map(group => ({ group, items: items.filter(x => x.group === group) })).filter(g => g.items.length);
 }

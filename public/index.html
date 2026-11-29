@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#5A3A1E">
+  <meta name="theme-color" content="#03120D">
   <meta name="description" content="Pharmi — the chemist speaks, the bill is done. Voice billing in Hindi, Hinglish and English for Indian chemist shops.">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -11,7 +11,12 @@
   <title>Pharmi — voice billing for chemists</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+  <!-- The saved theme (dark / light / auto) before the first paint, so there is no flash. ui/theme.js takes over later. -->
+  <script>(function () { var p = "dark"; try { p = localStorage.getItem("pharmi_theme") || "dark"; } catch (e) {}
+    var t = p === "light" || (p === "auto" && window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", t); document.documentElement.setAttribute("data-theme-pref", p);
+    var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", t === "light" ? "#FFFFFF" : "#03120D"); })();</script>
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/components.css">
@@ -21,14 +26,43 @@
 </head>
 <body>
 
-  <!-- App shell: header, one scrolling main area, the mic dock and 4 tabs. The page itself never scrolls.
-       On wide screens it is shown as a phone in the middle of the page. -->
+  <!-- App shell, full screen on every device; the page itself never scrolls.
+       Phone / tablet: header · main · mic · bottom tabs.  Desktop (≥ 1024 px): sidebar | main (+ floating mic) | panel. -->
   <div id="app-shell" class="app-shell" data-view="counter">
 
-    <!-- ============ Header: the same on every tab ============ -->
+    <!-- ============ Sidebar (desktop): logo, the 4 tabs (the same nav as the phone's bottom bar), voice / language / theme ============ -->
+    <div class="sidebar-bg" aria-hidden="true"></div>
+    <div class="sidebar-brand"><svg class="logo logo-md" viewBox="0 0 120 120" aria-hidden="true"><circle class="logo-bg" cx="60" cy="60" r="60"/><rect class="logo-fg" x="40" y="30" width="20" height="60" rx="5"/><rect class="logo-fg" x="20" y="50" width="60" height="20" rx="5"/><path class="logo-wave" d="M88 46a20 20 0 0 1 0 28M98 36a34 34 0 0 1 0 48"/></svg><span class="brand-name">Pharmi</span></div>
+    <div class="sidebar-tools">
+      <p class="tools-label" data-i18n="voiceReplies">Voice replies</p>
+      <div class="segmented seg-sm" role="group" aria-label="Voice replies" data-i18n-aria="voiceReplies">
+        <button type="button" class="seg" data-voice-mode="normal" aria-pressed="false"><span data-i18n="mode_normal">Normal</span></button>
+        <button type="button" class="seg" data-voice-mode="discreet" aria-pressed="false"><span data-i18n="mode_discreet">Discreet</span></button>
+        <button type="button" class="seg" data-voice-mode="silent" aria-pressed="false"><span data-i18n="mode_silent">Silent</span></button>
+      </div>
+      <p class="tools-label" data-i18n="language">Language</p>
+      <div class="segmented seg-sm" role="group" aria-label="Language" data-i18n-aria="language">
+        <button type="button" class="seg" data-lang="en" aria-pressed="false">EN</button>
+        <button type="button" class="seg" data-lang="hinglish" aria-pressed="false">Hinglish</button>
+        <button type="button" class="seg" data-lang="hi" aria-pressed="false" lang="hi">हिंदी</button>
+      </div>
+      <div class="tools-theme">
+        <span class="tools-label" data-i18n="themeLabel">Theme</span>
+        <button type="button" class="icon-btn theme-toggle" aria-pressed="false" aria-label="Light theme" data-i18n-aria="themeToggle">
+            <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+            <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+          </button>
+      </div>
+    </div>
+
+    <!-- ============ Header: logo + Pharmi (phone / tablet); shop name + screen title (desktop) ============ -->
     <header class="topbar">
-      <img class="brand-mark" src="icon.svg" alt="Pharmi" width="32" height="32">
-      <h1 id="page-title" class="page-title">Kitna hua?</h1>
+      <svg class="logo logo-sm" viewBox="0 0 120 120" aria-hidden="true"><circle class="logo-bg" cx="60" cy="60" r="60"/><rect class="logo-fg" x="40" y="30" width="20" height="60" rx="5"/><rect class="logo-fg" x="20" y="50" width="60" height="20" rx="5"/><path class="logo-wave" d="M88 46a20 20 0 0 1 0 28M98 36a34 34 0 0 1 0 48"/></svg>
+      <div class="title-block">
+        <p class="brand-line"><span class="brand-name">Pharmi</span><span id="shop-line" class="shop-line"></span></p>
+        <h1 id="page-title" class="page-title">Kitna hua?</h1>
+      </div>
+      <span id="saved-pill" class="badge badge-ok saved-pill" hidden></span>
       <div class="head-actions">
         <!-- Voice replies: tap cycles Normal → Discreet → Silent; long-press (or ↓) opens the menu -->
         <div class="menu-wrap">
@@ -44,6 +78,10 @@
             <button type="button" data-voice-mode="silent" aria-pressed="false">🔇 <span data-i18n="mode_silent">Silent</span></button>
           </div>
         </div>
+        <button type="button" class="icon-btn theme-toggle" aria-pressed="false" aria-label="Light theme" data-i18n-aria="themeToggle">
+            <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+            <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+          </button>
         <!-- Shows "EN" / "Hi" / "हि"; speech language follows it (override in Settings) -->
         <div class="menu-wrap">
           <button type="button" id="lang-btn" class="icon-btn lang-btn" aria-haspopup="true" aria-expanded="false"
@@ -84,22 +122,31 @@
         </section>
 
         <!-- "Kitna hua?" — the big total; sales save themselves as quick sales -->
-        <section id="counter-card" class="card counter-card" hidden aria-labelledby="counter-title">
-          <p id="counter-title" class="counter-title">Total</p>
-          <p id="counter-total" class="counter-total" aria-live="polite">₹0</p>
-          <p id="counter-approx" class="counter-approx" hidden></p>
-          <p id="counter-expired" class="notice notice-danger" role="alert" hidden></p>
+        <section id="counter-card" class="card counter-card sale-card" hidden aria-labelledby="counter-title">
+          <div class="sale-head">
+            <div class="sale-total">
+              <p id="counter-title" class="counter-title">Total</p>
+              <p id="counter-total" class="counter-total" aria-live="polite">₹0</p>
+              <p id="counter-approx" class="counter-approx" hidden></p>
+            </div>
+            <p id="counter-heard" class="counter-heard" aria-hidden="true"></p>
+          </div>
           <ul id="counter-lines" class="counter-lines"></ul>
-          <p id="counter-warn" class="notice notice-warn" hidden></p>
+          <p id="counter-expired" class="notice notice-danger" role="alert" hidden></p>
+          <p id="counter-warn" class="notice hint-banner" hidden></p>
           <div id="counter-empty" class="counter-empty"></div>
-          <div id="counter-chips" class="chips chips-center" aria-label="Top sellers" data-i18n-aria="topSellers"></div>
-          <div class="action-row">
-            <button type="button" id="btn-counter-bill" class="btn btn-secondary"><span data-i18n="billDo">Make bill</span></button>
+          <div class="sale-actions">
+            <button type="button" id="btn-counter-bill" class="btn btn-secondary"><span data-i18n="billArrow">Bill ›</span></button>
             <button type="button" id="btn-counter-next" class="btn btn-primary"><span data-i18n="counterNextBtn">Next customer →</span></button>
+            <button type="button" id="btn-counter-undo" class="btn btn-text"><span data-i18n="undo">Undo</span></button>
           </div>
           <button type="button" id="btn-counter-check" class="btn btn-text btn-sm center">
             <span data-i18n="checkParchi">Check parchi</span>
           </button>
+        </section>
+        <section class="quick-tap" aria-labelledby="quick-tap-title">
+          <h2 id="quick-tap-title" class="section-title" data-i18n="quickTap">Quick tap</h2>
+          <div id="counter-chips" class="chips" aria-label="Top sellers" data-i18n-aria="topSellers"></div>
         </section>
 
         <!-- Bill (step 1): lines, total, Next -->
@@ -179,6 +226,9 @@
           </div>
         </section>
 
+        <!-- Scanned purchase bill: the review before anything goes into stock (screens/stock/scan.js) -->
+        <section id="scan-card" class="card card-accent scan-card" hidden aria-labelledby="scan-card-title"></section>
+
         <!-- Pane: medicines -->
         <div id="stock-pane-list" class="pane">
           <div id="stock-search-box" class="sticky-top"></div>
@@ -188,6 +238,7 @@
               <span data-i18n="uploadCsv">Upload purchase list (CSV)</span>
               <input id="csv-input" type="file" accept=".csv,text/csv" class="visually-hidden">
             </label>
+            <button type="button" id="btn-scan-bill" class="btn btn-primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2.5h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13" r="3.5"/></svg><span data-i18n="scanBill">Scan purchase bill</span></button>
           </div>
           <section id="item-form-wrap" class="card" hidden aria-labelledby="item-form-title">
             <h2 id="item-form-title" class="card-title" data-i18n="newItemTitle">New medicine</h2>
@@ -261,12 +312,12 @@
 
     <!-- ============ Mic dock: the same on every tab (caption, ?, mic, keyboard), then the 4 tabs ============ -->
     <div id="app-dock" class="app-dock">
-      <form id="type-form" class="type-row" autocomplete="off" hidden>
-        <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type your order</label>
-        <input id="type-input" type="text" inputmode="text" enterkeyhint="send" placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
-        <button type="submit" id="type-add" class="btn btn-primary"><span data-i18n="add">Add</span></button>
-      </form>
       <div class="mic-dock">
+        <form id="type-form" class="type-row" autocomplete="off" hidden>
+          <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type your order</label>
+          <input id="type-input" type="text" inputmode="text" enterkeyhint="send" placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
+          <button type="submit" id="type-add" class="btn btn-primary"><span data-i18n="add">Add</span></button>
+        </form>
         <div id="caption" class="caption" aria-live="polite" hidden>
           <p id="heard" class="heard" data-i18n="heardEmpty">…</p>
           <p id="reply" class="reply"></p>
@@ -279,7 +330,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
             </button>
           </span>
-          <button type="button" id="btn-keyboard" class="icon-btn" aria-expanded="false" aria-controls="type-form" aria-label="Type instead" data-i18n-aria="typeToggle">
+          <button type="button" id="btn-keyboard" class="icon-btn kbd-btn" aria-expanded="false" aria-controls="type-form" aria-label="Type instead" data-i18n-aria="typeToggle">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M6.5 14h11"/></svg>
           </button>
         </div>
@@ -311,6 +362,23 @@
       </nav>
     </div>
 
+    <!-- ============ Right panel (desktop): illustration, today's sales, top alerts ============ -->
+    <aside class="side-panel" aria-label="Today at a glance" data-i18n-aria="panelLabel">
+      <img class="capsules panel-art" src="/img/capsules.svg" alt="" width="260" height="200">
+      <section class="card panel-card" aria-labelledby="panel-today-title">
+        <h2 id="panel-today-title" class="card-title" data-i18n="panelToday">Aaj ki bikri</h2>
+        <p id="panel-today-total" class="panel-total">₹0</p>
+        <p id="panel-today-line" class="hint"></p>
+      </section>
+      <section class="card panel-card" aria-labelledby="panel-alerts-title">
+        <div class="card-head">
+          <h2 id="panel-alerts-title" class="card-title" data-i18n="tabAlerts">Alerts</h2>
+          <button type="button" id="panel-alerts-all" class="btn btn-text btn-sm"><span data-i18n="seeAll">See all</span></button>
+        </div>
+        <ul id="panel-alerts" class="rows rows-plain"></ul>
+      </section>
+    </aside>
+
     <!-- ============ Overlays ============ -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <div id="undo-toast" class="undo-toast" role="status" aria-live="polite" hidden></div>
@@ -331,6 +399,36 @@
       </div>
       <a id="share-link" class="btn btn-primary btn-block btn-xl" href="#" target="_blank" rel="noopener" data-autofocus><span data-i18n="sendWhatsapp">Send on WhatsApp</span></a>
     </section>
+    <!-- Scan a purchase bill: take a photo (3-2-1), upload a photo or a PDF; reading happens on this device -->
+    <section id="scan-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="scan-title" hidden>
+      <div class="sheet-head">
+        <h2 id="scan-title" data-i18n="scanTitle">Scan purchase bill</h2>
+        <button type="button" class="icon-btn sheet-close" aria-label="Close" data-i18n-aria="close">×</button>
+      </div>
+      <div id="scan-options" class="scan-options">
+        <button type="button" id="scan-camera-btn" class="btn btn-primary btn-block" data-autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2.5h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13" r="3.5"/></svg><span data-i18n="scanTakePhoto">Take photo</span></button>
+        <label class="btn btn-secondary btn-block file-btn"><span data-i18n="scanUploadPhoto">Upload photo</span>
+          <input id="scan-photo-input" type="file" accept="image/*" class="visually-hidden"></label>
+        <label class="btn btn-secondary btn-block file-btn"><span data-i18n="scanUploadPdf">Upload PDF</span>
+          <input id="scan-pdf-input" type="file" accept="application/pdf,.pdf" class="visually-hidden"></label>
+        <p class="hint" data-i18n="scanPrivacy">The bill is read on this computer; nothing is sent anywhere.</p>
+      </div>
+      <div id="scan-camera" class="scan-camera" hidden>
+        <div class="scan-video-box">
+          <video id="scan-video" class="scan-video" playsinline muted></video>
+          <span id="scan-count" class="scan-count" aria-live="assertive"></span>
+        </div>
+        <p class="hint" data-i18n="scanHoldStill">Hold the bill flat and still. The photo is taken after 3, 2, 1.</p>
+        <div class="action-row">
+          <button type="button" id="scan-camera-cancel" class="btn btn-secondary"><span data-i18n="cancel">Cancel</span></button>
+          <button type="button" id="scan-capture" class="btn btn-primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2.5h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13" r="3.5"/></svg><span data-i18n="scanCapture">Take it now</span></button>
+        </div>
+      </div>
+      <div id="scan-progress-box" class="scan-progress-box" hidden>
+        <p id="scan-progress-text" class="strong" aria-live="polite"></p>
+        <progress id="scan-progress" class="scan-progress" max="1" value="0"></progress>
+      </div>
+    </section>
     <section id="confirm-sheet" class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text" hidden>
       <div class="sheet-head">
         <h2 id="confirm-title">Sure?</h2>
@@ -346,7 +444,8 @@
     <!-- Splash (every start: waits for the server) and the first-run cards (language, mic test, shop name) -->
     <div id="splash" class="splash" role="status" aria-live="polite">
       <div class="splash-box">
-        <img class="splash-logo" src="icon.svg" alt="" width="88" height="88">
+        <img class="capsules splash-art" src="/img/capsules.svg" alt="" width="260" height="200">
+        <svg class="logo splash-logo" viewBox="0 0 120 120" aria-hidden="true"><circle class="logo-bg" cx="60" cy="60" r="60"/><rect class="logo-fg" x="40" y="30" width="20" height="60" rx="5"/><rect class="logo-fg" x="20" y="50" width="60" height="20" rx="5"/><path class="logo-wave" d="M88 46a20 20 0 0 1 0 28M98 36a34 34 0 0 1 0 48"/></svg>
         <p class="splash-name">Pharmi</p>
         <p class="splash-tag" data-i18n="splashTag">The chemist speaks, the bill is done.</p>
         <p id="splash-morning" class="splash-morning" hidden></p>
@@ -360,8 +459,6 @@
     </div>
     <div id="onboarding" class="onboarding" role="dialog" aria-modal="true" aria-labelledby="ob-title" hidden></div>
   </div>
-
-  <p class="shell-caption" aria-hidden="true">Pharmi — voice billing for chemists</p>
 
   <!-- What gets printed: filled just before window.print() -->
   <div id="print-area" class="print-area" aria-hidden="true"></div>

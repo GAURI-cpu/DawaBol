@@ -60,16 +60,36 @@ function syncBatches(item, now) {
   item.batches = list;
   item.stock = round4(list.reduce((a, b) => a + b.qty, 0));
   const head = fefo(list.filter(b => !isExpired(b, now || Date.now())))[0] || fefo(list)[0];
-  if (head) { item.batch = head.batch; item.expiry = head.expiry; }
+  if (head) {
+    item.batch = head.batch; item.expiry = head.expiry;
+    // FEFO prices: the item sells at the MRP of the batch given next (when the batch knows its MRP).
+    if (head.mrp > 0) item.price = head.mrp;
+  }
 }
 
-// Stock-in: add packs to the batch with this code and expiry (or start a new batch).
-function addToBatch(item, batch, expiry, packs) {
+// Facts kept on a batch from the purchase bill it came with.
+const BATCH_INFO = ['mrp', 'rate', 'gst', 'supplier', 'invoiceNo', 'invoiceDate'];
+function batchInfo(info) {
+  const out = {};
+  BATCH_INFO.forEach(k => { if (info && info[k] !== undefined && info[k] !== null && info[k] !== '') out[k] = info[k]; });
+  return out;
+}
+
+// Stock-in: add packs to the batch with this code and expiry (or start a new batch). info: { mrp, rate, gst,
+// supplier, invoiceNo, invoiceDate } from a purchase bill, kept on the batch (the newest bill wins).
+function addToBatch(item, batch, expiry, packs, info) {
   const list = ensureBatches(item);
   const same = list.find(b => b.batch === (batch || '') && b.expiry === (expiry || ''));
-  if (same) same.qty += packs;
-  else list.push({ batch: batch || '', expiry: expiry || '', qty: packs });
+  if (same) { same.qty += packs; Object.assign(same, batchInfo(info)); }
+  else list.push({ batch: batch || '', expiry: expiry || '', qty: packs, ...batchInfo(info) });
   syncBatches(item);
+}
+
+// A new MRP typed for an item: the batch given next sells at it too (so FEFO pricing keeps it).
+function setHeadPrice(item, price, now) {
+  const list = ensureBatches(item);
+  const head = fefo(list.filter(b => !isExpired(b, now || Date.now())))[0];
+  if (head && head.mrp > 0) head.mrp = price;
 }
 
 // A sale: take packs from the first-expiring batches that have not expired. Returns the batches used.
@@ -118,5 +138,5 @@ function setHeadBatch(item, batch, expiry) {
   if (head) syncBatches(item);
 }
 
-module.exports = { LOW_STOCK, expiryDate, daysLeftOf, isExpired, expiryStatus, batchesOf, ensureBatches, fefo, sellableQty,
-  syncBatches, addToBatch, takeFefo, takeFromBatch, setStockTo, setHeadBatch };
+module.exports = { LOW_STOCK, BATCH_INFO, expiryDate, daysLeftOf, isExpired, expiryStatus, batchesOf, ensureBatches, fefo, sellableQty,
+  syncBatches, addToBatch, setHeadPrice, takeFefo, takeFromBatch, setStockTo, setHeadBatch };

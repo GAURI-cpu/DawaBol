@@ -47,14 +47,18 @@ export function setBadge(n) {
   if (tab) tab.setAttribute('aria-label', n > 0 ? `${t('tabAlerts')}: ${t('alertsBadge', { n })}` : t('tabAlerts'));
 }
 
-// Tell the CSS how tall the header and the dock really are (they change with language and the caption),
-// so the main area always ends right above the mic dock.
+// Tell the CSS how tall the header, the floating mic dock and the bottom tabs really are (they change with
+// language, the caption and the typing line): main is padded by the dock height + 24 px, so nothing stays behind the mic.
 export function measureLayout() {
   const root = document.documentElement;
   const header = document.querySelector('.topbar');
-  const dock = document.querySelector('.app-dock');
+  const dock = document.querySelector('.mic-dock');
+  const nav = document.querySelector('.bottom-nav');
   if (header && header.offsetHeight) root.style.setProperty('--topbar-h', header.offsetHeight + 'px');
   if (dock && dock.offsetHeight) root.style.setProperty('--dock-h', dock.offsetHeight + 'px');
+  // The tabs sit under the dock on phones and tablets; on desktop they are in the sidebar.
+  const wide = window.matchMedia && window.matchMedia('(min-width: 1024px)').matches;
+  root.style.setProperty('--nav-h', (!wide && nav ? nav.offsetHeight : 0) + 'px');
 }
 
 // A small menu under a header button (language, voice mode): open / close, outside tap and Escape close it.
@@ -81,6 +85,7 @@ export function setupShell() {
     setLangMenu(false);
     langBtn.focus();
   }));
+  document.querySelectorAll('.sidebar-tools [data-lang]').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
   document.querySelectorAll('.bottom-nav [data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
   document.getElementById('toast').addEventListener('click', e => { e.currentTarget.hidden = true; });
   document.addEventListener('pharmi:lang', () => { renderTitle(); measureLayout(); });
@@ -88,7 +93,7 @@ export function setupShell() {
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureLayout);
   if (typeof ResizeObserver === 'function') {
     const ro = new ResizeObserver(measureLayout);
-    [document.querySelector('.topbar'), document.querySelector('.app-dock')].forEach(n => { if (n) ro.observe(n); });
+    [document.querySelector('.topbar'), document.querySelector('.mic-dock'), document.querySelector('.bottom-nav')].forEach(n => { if (n) ro.observe(n); });
   }
   measureLayout();
 }

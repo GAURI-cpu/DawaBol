@@ -1,0 +1,11 @@
+SHIV DISTRIBUTORS PVT LTD
+12, Main Road, Hisar   GSTIN: 06ABCDE1234F1Z5   D.L. No: HR-20B-1122
+TAX INVOICE
+Invoice No: SD/2611/045        Date: 12/11/2026
+Bill To: Shivam Pharma, Tohana
+S.No  Product Name          Pack   Batch    Exp      Qty  Free  MRP     Rate    GST  Amount
+1     DOLO 650 TAB          15'S   DL2411   08/27    10   2     33.00   24.50   12   274.40
+2     PAN-D CAP             15'S   PD552    Sep-27   5    0     199.00  145.00  12   812.00
+3     TELMA 40 TAB          15'S   T234     03/2028  20   0     180.00  130.00  12   2912.00
+Sub Total 3600.00
+Grand Total 3998.40

@@ -9,7 +9,8 @@ const zlib = require('zlib');
 const { PUBLIC_DIR } = require('../config');
 
 const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm', '.gz': 'application/octet-stream',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp',
@@ -17,7 +18,7 @@ const TYPES = {
   '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.wav': 'audio/wav'
 };
 
-const COMPRESS = new Set(['.html', '.js', '.css', '.json', '.svg', '.webmanifest', '.txt']);
+const COMPRESS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.webmanifest', '.txt']);
 const gzCache = new Map();   // file -> { key, buf }
 async function gzipped(file, st) {
   const key = st.size + ':' + st.mtimeMs;
@@ -50,7 +51,7 @@ function serveStatic(req, res, url) {
       const headers = {
         'Content-Type': TYPES[ext] || 'application/octet-stream',
         // The page and its modules change with each release: the browser checks for a newer copy (ETag).
-        'Cache-Control': ext === '.html' || ext === '.js' || ext === '.css' ? 'no-cache' : 'public, max-age=86400',
+        'Cache-Control': ext === '.html' || ext === '.js' || ext === '.mjs' || ext === '.css' ? 'no-cache' : 'public, max-age=86400',
         ETag: `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`,
         Vary: 'Accept-Encoding'
       };

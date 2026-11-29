@@ -1,6 +1,6 @@
 /*
  * screens/settings.js — Settings, at the bottom of the Today tab ("settings kholo" scrolls here):
- *   shop details (printed on every bill) · voice and mic (kept on this device) · your data
+ *   shop details (printed on every bill) · theme (dark / light / auto) · voice and mic (kept on this device) · your data
  *   (export all data as JSON, import it back, automatic daily backups, reset demo data).
  */
 import { applyLang, getSpeechLang, setSpeechLang, t } from '../i18n/index.js';
@@ -12,6 +12,7 @@ import { pref, setPref } from '../state/prefs.js';
 import { emit, state } from '../state/store.js';
 import { Button, Card, confirmSheet, fill, showToast } from '../ui/components/index.js';
 import { $, el, enqueue } from '../ui/dom.js';
+import { getThemePref, setTheme } from '../ui/theme.js';
 import { feedback } from '../voice/commands.js';
 import { micCtl, micMode, setMicUI } from '../voice/mic.js';
 
@@ -22,6 +23,7 @@ export const DEMO_SHOP = { shopName: 'Shivam Pharma', address: 'Tohana, Haryana'
 export async function loadSettings() {
   const res = await api('/api/settings');
   if (res.status === 200) state.settings = res.data;
+  emit('settings');
   SETTING_FIELDS.forEach(k => { const input = $('set-' + k); if (input) input.value = state.settings[k] === undefined ? '' : String(state.settings[k]); });
   render();
 }
@@ -35,6 +37,7 @@ export async function saveSettings(body) {
   const res = await api('/api/settings', { method: 'PUT', body });
   if (res.status !== 200) { showToast(res.data.error || t('error'), 'error'); return false; }
   state.settings = res.data;
+  emit('settings');
   showToast(t('settingsSaved'), 'ok');
   render();
   return true;
@@ -109,6 +112,11 @@ function buildSettings() {
   const micGrid = el('div', 'form-grid');
   micGrid.appendChild(field('silence', 'micSilenceLabel', select('set-mic-silence', [['5', '5 s'], ['10', '10 s'], ['15', '15 s']])));
   micGrid.appendChild(field('limit', 'micLimitLabel', select('set-mic-limit', [['30', '30 s'], ['60', '60 s'], ['90', '90 s']])));
+  const look = Card({ title: t('themeLabel'), children: [
+    radios('theme', 'themeLabel', [['dark', 'theme_dark', 'themeHint_dark', '🌙'], ['light', 'theme_light', 'themeHint_light', '☀️'], ['auto', 'theme_auto', 'themeHint_auto', '🌗']])
+  ] });
+  look.querySelector('.card-title').dataset.i18n = 'themeLabel';
+
   const voice = Card({ title: t('voiceAndMic'), children: [
     field('speech', 'speechLangLabel', speech),
     radios('voice-mode', 'voiceReplies', [['normal', 'mode_normal', 'modeHint_normal', '🔊'], ['discreet', 'mode_discreet', 'modeHint_discreet', '🤫'], ['silent', 'mode_silent', 'modeHint_silent', '🔇']]),
@@ -139,7 +147,7 @@ function buildSettings() {
   const about = el('p', 'hint about');
   about.textContent = t('aboutText');
   about.dataset.i18n = 'aboutText';
-  fill($('settings-root'), shop, voice, data, about);
+  fill($('settings-root'), shop, look, voice, data, about);
 }
 
 async function importFile(input) {
@@ -184,6 +192,10 @@ export function setupCounterSettings() {
     const sel = $(id);
     sel.value = pref(key);
     sel.addEventListener('change', () => { setPref(key, sel.value); render(); });
+  });
+  document.querySelectorAll('input[name="theme"]').forEach(r => {
+    r.checked = r.value === getThemePref();
+    r.addEventListener('change', () => { if (r.checked) { setTheme(r.value); feedback(t('theme_' + r.value)); } });
   });
   const speech = $('speech-lang');
   const saved = (() => { try { return localStorage.getItem('pharmi_speechLang') || ''; } catch (e) { return ''; } })();

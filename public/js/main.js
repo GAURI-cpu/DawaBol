@@ -3,7 +3,7 @@
  *
  *   splash (waits for the server, morning message) → first run: language · mic test · shop name → Counter.
  *   4 tabs: Counter · Stock · Alerts · Today (Settings at the bottom). One global mic and command router.
- * For tests and debugging: window.PharmiApp = { handleText, getBill }.
+ * For tests and debugging: window.PharmiApp = { handleText, getBill, setTheme }.
  */
 import { initLang, t } from './i18n/index.js';
 import { loadAlerts, refreshBadge, setupAlerts } from './screens/alerts.js';
@@ -16,10 +16,12 @@ import { autoSave, counterNext, loadTopSellers, renderCounter, renderModeLabels 
 import { render } from './screens/counter/render.js';
 import { getBill } from './screens/counter/snapshot.js';
 import { withUndo } from './screens/counter/undo.js';
+import { loadPanel, setupPanel } from './screens/panel.js';
 import { setupSettings } from './screens/settings.js';
 import { startSplash } from './screens/splash.js';
 import { loadPurchases, loadStock, setStockPane, setupStock } from './screens/stock/list.js';
 import { confirmNewItem } from './screens/stock/newitem.js';
+import { setupScan } from './screens/stock/scan.js';
 import { blankSheet, downloadSheet, loadSheet, renderSheet, runSheetCommand, saveSheetNow, scheduleSheetSave, sheetToStock } from './screens/stock/sheet.js';
 import { cancelStockIn, confirmStockIn } from './screens/stock/stockin.js';
 import { addCsvRows, cancelCsv, onCsvFile, saveAddForm, toggleAddForm } from './screens/stock/tools.js';
@@ -29,7 +31,8 @@ import { state, ui } from './state/store.js';
 import { closeSheets, setSheetHook, setupSheets } from './ui/components/index.js';
 import { $, enqueue } from './ui/dom.js';
 import { setView, setupShell } from './ui/shell.js';
-import { handleText } from './voice/commands.js';
+import { setTheme, setupTheme } from './ui/theme.js';
+import { handleText, undoCmd } from './voice/commands.js';
 import { openHelp } from './voice/help.js';
 import { micCtl, setMicUI, setupMic } from './voice/mic.js';
 import { renderVoiceControls, setupVoiceControls } from './voice/mode.js';
@@ -54,6 +57,7 @@ function wireCounter() {
   on('btn-counter-next', queued(counterNext));
   on('btn-counter-bill', queued(() => { if (state.lines.length) { autoSave.reset(); state.step = 'checkout'; render(); } }));
   on('btn-counter-check', queued(() => startCheck('')));
+  on('btn-counter-undo', queued(undoCmd));
   on('btn-type-instead', () => setTyping(true));
   buildMoneyControls();          // Checkout: payment, Customer / Doctor / Discount rows, tax details
 }
@@ -109,6 +113,7 @@ function onLang() {
 
 async function init() {
   await initLang();
+  setupTheme();
   setupShell();
   setupSheets();
   setSheetHook(() => { if (micCtl) micCtl.stop('dialog'); });   // a dialog is open: stop listening
@@ -122,6 +127,8 @@ async function init() {
   setupAlerts();
   setupToday();
   setupSettings();
+  setupPanel();
+  setupScan();
   document.addEventListener('pharmi:view', onView);
   document.addEventListener('pharmi:lang', onLang);
   render();
@@ -131,6 +138,7 @@ async function init() {
     loadSaltNames();
     loadSheet();
     refreshBadge();
+    loadPanel();
     setView('counter');
   });
 }
@@ -144,7 +152,7 @@ window.addEventListener('pagehide', () => {
   } catch (e) { /* best effort */ }
 });
 
-window.PharmiApp = { handleText, getBill };
+window.PharmiApp = { handleText, getBill, setTheme };
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
 else init();

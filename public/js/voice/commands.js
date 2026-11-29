@@ -15,6 +15,7 @@ import { autoSave, billFromSale, counterActive, counterNext, counterTotalPart, r
 import { render } from '../screens/counter/render.js';
 import { withUndo } from '../screens/counter/undo.js';
 import { startNewItem } from '../screens/stock/newitem.js';
+import { openScan, processScanVoice } from '../screens/stock/scan.js';
 import { processSheet } from '../screens/stock/sheet.js';
 import { startStockIn } from '../screens/stock/stockin.js';
 import { api } from '../services/api.js';
@@ -24,6 +25,7 @@ import { openSheet, showToast } from '../ui/components/index.js';
 import { $, enqueue } from '../ui/dom.js';
 import { displayName, money } from '../ui/format.js';
 import { setView } from '../ui/shell.js';
+import { setTheme } from '../ui/theme.js';
 import { openHelp } from './help.js';
 import { setVoiceMode } from './mode.js';
 import { answerQuery, repeatOrder } from './queries.js';
@@ -46,6 +48,8 @@ export async function processText(raw) {
   // "chup raho" / "dheere bolo" / "awaaz chalu": voice-reply mode, never an order.
   const voiceMode = P.detectVoiceMode(text);
   if (voiceMode) return setVoiceMode(voiceMode, 'voice');
+  // A scanned purchase bill under review takes its own edits first ("row 5 hatao", "teesri row expiry March 2028", "haan").
+  if (state.scan && state.view === 'stock' && await processScanVoice(text)) return;
 
   // A destructive command waits for "haan" (10 s); anything else cancels it and is handled as usual.
   const answer = confirmCtl.answer(text);
@@ -203,8 +207,10 @@ export const feedback = text => showToast(text, 'info');
 export async function runVoiceCommand(r) {
   const a = r.action;
   if (a === 'mode') return setVoiceMode(r.mode, 'voice');
+  if (a === 'theme') { setTheme(r.theme); const msg = t('theme_' + r.theme); feedback((r.theme === 'light' ? '☀️ ' : r.theme === 'dark' ? '🌙 ' : '🌗 ') + msg); return say(msg, true); }
   if (a === 'help') { openHelp(); return say(t('helpSay')); }
   if (a === 'tab') return openTab(r.view);
+  if (a === 'scanBill') return openScan();
   if (a === 'camera') { feedback('📷 ' + t('cameraMissing')); return say(t('cameraMissing')); }
   if (r.destructive) {
     if (a === 'newBill' && !state.lines.length) { resetBill(); feedback(t('newBill')); return say(t('newBill')); }

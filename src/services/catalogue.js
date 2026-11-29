@@ -43,7 +43,13 @@ function normaliseItem(m) {
   // Batch records ({ batch, expiry, qty }) once the item's stock has changed; see batches.batchesOf().
   if (Array.isArray(m.batches)) {
     item.batches = m.batches.filter(b => b && Number(b.qty) > 0)
-      .map(b => ({ batch: String(b.batch || ''), expiry: String(b.expiry || ''), qty: Number(b.qty) }));
+      .map(b => {
+        const out = { batch: String(b.batch || ''), expiry: String(b.expiry || ''), qty: Number(b.qty) };
+        // From a purchase bill: MRP, purchase rate, GST %, supplier, invoice no. / date
+        ['mrp', 'rate', 'gst'].forEach(k => { if (Number(b[k]) >= 0 && b[k] !== null && b[k] !== '' && b[k] !== undefined) out[k] = Number(b[k]); });
+        ['supplier', 'invoiceNo', 'invoiceDate'].forEach(k => { if (b[k]) out[k] = String(b[k]); });
+        return out;
+      });
   }
   return item;
 }

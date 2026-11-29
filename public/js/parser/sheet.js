@@ -63,10 +63,13 @@ export const ROW_ORDINALS = { pehli: 1, pahli: 1, pehla: 1, first: 1, doosri: 2,
   teesra: 3, third: 3, chauthi: 4, chautha: 4, fourth: 4, paanchvi: 5, panchvi: 5, paanchvin: 5, fifth: 5, chhathi: 6, chhati: 6,
   sixth: 6, saatvi: 7, satvi: 7, seventh: 7, aathvi: 8, athvi: 8, eighth: 8, nauvi: 9, ninth: 9, dasvi: 10, tenth: 10 };
 export const QTY_FIELD_RE = /\b(?:qty|quantity|kwantiti|kwantity|matra|maatra|ginti|sankhya|nag)\b\s*(?:ko\s+)?(.+)$/;
+export const FREE_FIELD_RE = /\b(?:free|fri|muft|scheme|skim|bonus)\b\s*(?:ko\s+)?([a-z0-9.]+)/;
+export const GST_FIELD_RE = /\b(?:gst|tax|jiesti)\b\s*(?:ko\s+)?([a-z0-9.]+)\s*(?:%|percent|pratishat)?/;
 export const EDIT_VERB_RE = /\s+(?:karo|kar\s+do|kar\s+dijiye|kijiye|kardo|badlo|badal\s+do|change\s+karo|change\s+kar\s+do|set\s+karo|likho|likh\s+do|rakho|rakh\s+do)$/;
 
 // Commands on the Sheet screen: { type: "removeLast" } | { type: "export" } | { type: "addToStock" } | { type: "newSheet" }
-// | { type: "edit", row: 3 | null (null = the last row), fields: { qty?, expiry?, mrp?, rate?, batch?, company? } } | null.
+// | { type: "removeRow", row: 5 } | { type: "edit", row: 3 | null (null = the last row),
+//   fields: { qty?, free?, gst?, expiry?, mrp?, rate?, batch?, company? } } | null.
 export function detectSheetCommand(text) {
   const raw = latin(text).toLowerCase().replace(/[,.;!?]/g, ' ').replace(/\s+/g, ' ').trim();
   const t = normalize(text).replace(/[,.;]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -77,6 +80,13 @@ export function detectSheetCommand(text) {
   if (/\bstock\s+(?:mein|me|main|men)\s+(?:daal|dal|daalo|dalo|add|jodo|jod)\s*(?:do|dijiye|karo|kar\s+do|de|dena)?$/.test(t) ||
       /^(?:add\s+(?:it\s+|all\s+|sheet\s+)?to\s+stock|stock\s+in\s+(?:karo|kar\s+do))$/.test(t)) return { type: 'addToStock' };
   if (/^(?:naya|nayi|nai|new)\s+(?:sheet|shit|seet|shiit)(?:\s+(?:banao|shuru\s+karo|kholo))?$/.test(t)) return { type: 'newSheet' };
+  // "row 5 hatao", "paanchvi row hatao", "delete row 5"
+  const REMOVE = '(?:hatao|hata\\s+do|hata\\s+dijiye|delete(?:\\s+karo)?|remove(?:\\s+karo)?|mitao|mita\\s+do|kaato|kato|kaat\\s+do)';
+  const rmNum = new RegExp('^(?:row|line|entry)\\s*(?:number|no|nambar)?\\s*(\\d{1,3})\\s+(?:ko\\s+)?' + REMOVE + '$').exec(t) ||
+    /^(?:delete|remove)\s+(?:row|line)\s*(\d{1,3})$/.exec(t);
+  if (rmNum) return { type: 'removeRow', row: +rmNum[1] };
+  const rmOrd = new RegExp('^([a-z]+)\\s+(?:row|line|entry)\\s+(?:ko\\s+)?' + REMOVE + '$').exec(t);
+  if (rmOrd && ROW_ORDINALS[rmOrd[1]]) return { type: 'removeRow', row: ROW_ORDINALS[rmOrd[1]] };
 
   // Edits end with "karo" ("expiry April 2028 karo", "teesri row ki quantity tees karo") or name a row ("row 3 qty 30").
   let body = raw;
@@ -89,6 +99,11 @@ export function detectSheetCommand(text) {
   else if (byOrdinal && ROW_ORDINALS[byOrdinal[1]]) { row = ROW_ORDINALS[byOrdinal[1]]; body = body.slice(byOrdinal[0].length); }
   if (!hasVerb && row === null) return null;
   const fields = {};
+  // "free 2" / "scheme do" (free packs) and "gst 12" (the GST %) — the purchase-bill review uses these.
+  const fr = FREE_FIELD_RE.exec(body);
+  if (fr) { const n = readNumber(fr[1]); if (n >= 0) fields.free = n; body = body.slice(0, fr.index) + ' ' + body.slice(fr.index + fr[0].length); }
+  const g = GST_FIELD_RE.exec(body);
+  if (g) { const n = readNumber(g[1]); if ([0, 5, 12, 18, 28].includes(n)) fields.gst = n; body = body.slice(0, g.index) + ' ' + body.slice(g.index + g[0].length); }
   const q = QTY_FIELD_RE.exec(body);
   if (q) { const n = readNumber(q[1]); if (n > 0) fields.qty = n; body = body.slice(0, q.index); }
   const r = parseSheetRow(body);

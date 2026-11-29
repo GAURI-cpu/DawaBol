@@ -9,7 +9,7 @@ At a busy Indian chemist counter, billing means typing medicine names, strengths
 | Tab | What is there |
 |---|---|
 | **Counter** | "Kitna hua?" — the big total while you calculate (sales save themselves as quick sales) · Bill → Checkout (payment, customer, doctor, discount, GST) · parchi check · one-tap top sellers |
-| **Stock** | Search the ~2.4 lakh medicines · edit an item (stock, MRP, batch, expiry, Rx, GST) · voice stock-in · new medicine · CSV purchase list · **Voice sheet** (speak purchase rows, download Excel) · what came in today |
+| **Stock** | Search the ~2.4 lakh medicines · edit an item (stock, MRP, batch, expiry, Rx, GST) · voice stock-in · new medicine · CSV purchase list · **Scan purchase bill** (photo or PDF → review → stock batches) · **Voice sheet** (speak purchase rows, download Excel) · what came in today |
 | **Alerts** 🔔 | Expired · expiring in 30 days · 31–90 days · sold out · low stock · returns per supplier · to-order list · MRP changes. The bell badge counts what needs action today. |
 | **Today** | Sales summary · today's sales with Undo / "Bill do" · download the day's sales (CSV) · **Settings** at the bottom (shop details, voice and mic, export / import data) |
 
@@ -22,6 +22,7 @@ The mic sits in the same place on every tab and behaves the same way: **tap to s
 3. **A customer wants a bill.** *"Bill banao"* → Checkout. *"UPI se"*, *"Sharma ji ke liye"*, *"10 percent discount"*, *"haan"*. Print or WhatsApp it.
 4. **A prescription.** *"Parchi check: Dolo 650, Ascoril … bas."* Pharmi shows what is in stock, which batch to give first (first-expiring, never an expired one), and same-salt medicines for what is missing. *"Bill bana do"* bills it; the rest goes on the to-order list.
 5. **The supplier arrives.** *"Stock aaya: Telma 40 bees patte, batch T234, expiry March 2028"* → the Stock tab shows the card; *"haan"*. Or open Stock › Voice sheet and read the whole invoice row by row, then download Excel and add it all to stock once.
+5b. **A distributor's bill.** Stock › *Bill scan karein* (or *"purchase bill scan karo"*): take a photo (it counts 3-2-1), or upload a photo or the PDF. Pharmi reads it on this computer, matches every product, and shows a review — hard-to-read cells in amber, rows total against the bill total. Fix a cell by tapping it or saying *"teesri row expiry March 2028"*, *"row 5 hatao"*, then save: every row becomes a stock batch (with free strips, MRP, rate, GST, supplier and invoice), new medicines are created, and the same invoice is never added twice.
 6. **Afternoon.** The bell shows 3. Alerts lists the expired batches grouped by supplier, ready to return, and what to reorder.
 7. **Closing.** *"Aaj ka hisaab."* Today shows the total; download the day's sales as CSV for the accountant. The database backs itself up every day.
 
@@ -55,12 +56,15 @@ Every command is matched by sound, so small recognition errors still work. Comma
 | Dolo 650 kitna bacha hai | Stock of one medicine | |
 | Stock aaya: Telma 40 bees patte | Stock in (batch, expiry, MRP can be said too) | maal aaya |
 | naya item Sugar Free Gold, MRP 185 | A medicine that is not in the list yet | |
+| purchase bill scan karo | Scan a distributor's bill (photo or PDF) | bill ki photo lo, bill scan karo |
+| teesri row expiry March 2028 / row 5 hatao | Fix the scanned bill before saving | row 4 free 2, pehli row gst 12 |
 | **Screens** | | |
 | stock kholo / alerts kholo / aaj kholo | Open a tab | stock tab, alert kholo |
 | sheet kholo / settings kholo | Stock › Voice sheet / Today › Settings | |
 | reset | Reset demo data (asks first) | |
 | **Voice** | | |
 | chup raho / dheere bolo / bolna shuru karo | Silent / Discreet / Normal replies | silent, discreet, normal |
+| dark mode / light mode / auto theme | The look of the app | night mode, day mode |
 | madad | This list | help, kya kya bol sakte hain |
 
 ## Run it
@@ -122,7 +126,7 @@ src/db/store.js            the database file
 public/index.html          the single page
 public/css/                tokens.css (all design tokens) · base · components · screens
 public/js/                 main.js · state/ · services/ · voice/ · parser/ · ui/ · screens/ · i18n/
-public/vendor/             QR code generator (loaded only for UPI bills)
+public/vendor/             QR code (UPI bills), pdf.js and Tesseract.js (Bill scan) — loaded only when used; licences in public/vendor/README.md
 data/                      catalogue.json.gz (adapted dataset) · stock.demo.json (tests)
 tests/                     npm test runs every *.test.js
 tools/                     benchmark · ui-check (headless Chrome) · catalogue / stock / icon builders
@@ -149,6 +153,7 @@ node tools/ui-check.js      # headless Chrome: first run, a sale, every tab at 3
 
 - Pharmi listens **only after you tap the mic**, and stops by itself after a short silence, when the app goes to the background, or when a dialog opens. It never listens continuously.
 - Speech recognition is the browser's (Chrome / Edge). Bills and stock never leave your computer.
+- Scanned purchase bills are read on your computer (pdf.js, Tesseract.js); the photo is not uploaded anywhere. Only if you set `GEMINI_API_KEY` and tap *Read again with AI* is the bill's text sent to Google.
 - **Discreet** mode keeps expiry, udhaar, stock counts, sales and customer names on screen only; **Silent** speaks nothing (a beep confirms actions).
 
 ## Data and licence
@@ -160,12 +165,12 @@ The medicine catalogue is adapted from the Kaggle **"A-Z Medicine Dataset of Ind
 - Pharmi never decides medicines or doses; the chemist confirms every bill. Dosage slips record only what the chemist or doctor says. Double-dose and expiry warnings are information, not medical advice.
 - Voice needs Chrome or Edge and works best in a quiet moment; typing always works.
 - One shop, one computer: there are no user accounts and no sync between devices.
-- Camera scanning (parchi photos, purchase bills) is not in this version — "photo lo" says so.
+- Bill scan reads English print; handwritten or very blurred bills need the review to be filled by hand. Parchi (prescription) photos are not read yet — "photo lo" says so.
 - GST rates come from the shop's settings; check them with your accountant.
 
 ## Roadmap
 
-- Camera: scan a parchi or a supplier's bill
+- Camera: read a parchi (prescription) photo
 - Phone orders and bulk orders with substitutes
 - Offline mode (installable app with local storage)
 - More Indian languages

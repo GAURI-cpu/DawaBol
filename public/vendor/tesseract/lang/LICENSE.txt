@@ -1,0 +1,5 @@
+eng.traineddata.gz — English LSTM model (4.0.0_best_int) for Tesseract.
+
+Packaged by @tesseract.js-data/eng 1.0.0 (MIT licence, https://github.com/naptha/tessdata).
+The model itself comes from tesseract-ocr/tessdata_best (https://github.com/tesseract-ocr/tessdata_best),
+Copyright Google Inc., licensed under the Apache License, Version 2.0: http://www.apache.org/licenses/LICENSE-2.0

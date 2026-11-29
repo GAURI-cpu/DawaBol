@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 200" fill="none" aria-hidden="true">
+<g stroke="#2EE6FF" stroke-width="1.2" opacity="0.9">
+<g transform="rotate(-30 70 70)"><rect x="30" y="52" width="84" height="36" rx="18"/><path d="M72 52v36M44 58l14 24M58 58l14 24M86 58l14 24M100 58l10 18"/></g>
+<g transform="rotate(25 180 50)"><rect x="150" y="34" width="70" height="30" rx="15"/><path d="M185 34v30M160 40l10 18M196 40l10 18"/></g>
+<g transform="rotate(-10 200 150)"><rect x="168" y="134" width="64" height="28" rx="14"/><path d="M200 134v28"/></g>
+<path d="M92 120h44v8h-6v54a8 8 0 0 1-8 8h-16a8 8 0 0 1-8-8v-54h-6z"/><path d="M98 140h32M98 156h32M98 172h32M106 128l-8 12M122 128l8 12"/>
+</g>
+<g fill="#39F5B0"><circle cx="72" cy="52" r="2.2"/><circle cx="114" cy="62" r="2"/><circle cx="185" cy="30" r="2"/><circle cx="232" cy="148" r="2"/><circle cx="114" cy="120" r="2"/><circle cx="40" cy="96" r="1.8"/></g>
+<g stroke="#39F5B0" stroke-width=".8" opacity=".5"><path d="M72 52L114 62L185 30M114 120L114 62M232 148L185 30"/></g>
+</svg>

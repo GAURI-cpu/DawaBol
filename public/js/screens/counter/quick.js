@@ -8,6 +8,7 @@ import { resetBill } from './flow.js';
 import { clearInsights, finishReply, spokenPrompt, warningText } from './order.js';
 import { render } from './render.js';
 import { withUndo } from './undo.js';
+import { showSavedPill } from '../panel.js';
 import { api } from '../../services/api.js';
 import { addLine, lineAmount, packsNeeded, removeLine } from '../../state/bill.js';
 import { pref } from '../../state/prefs.js';
@@ -154,6 +155,7 @@ export async function saveQuick(opts) {
     render();
     state.lastQuick = { bill: res.data, at: Date.now() };
     showSaleToast(res.data, skipped);
+    showSavedPill(res.data.total);
     loadTopSellers();
     emit('sales');
     return true;

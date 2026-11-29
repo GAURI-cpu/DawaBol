@@ -13,7 +13,7 @@ const { store, migrate, freshDb } = require('./db/store');
 const { buildIndexes } = require('./services/indexes');
 const { DB_PATH } = require('./config');
 
-const ROUTES = ['catalogue', 'stock', 'match', 'salt', 'bills', 'sales', 'purchases', 'alerts', 'sheets', 'settings', 'export'];
+const ROUTES = ['catalogue', 'stock', 'match', 'salt', 'bills', 'sales', 'purchases', 'purchaseBills', 'alerts', 'sheets', 'settings', 'export'];
 
 function createApi() {
   const router = createRouter();

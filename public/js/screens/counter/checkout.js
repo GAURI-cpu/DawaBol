@@ -7,6 +7,7 @@ import { printBill, showSavedInvoice } from './invoice.js';
 import { clearInsights, finishReply, spokenPrompt } from './order.js';
 import { buildCustomerRow, coRow, renderPeople, showPersonChip } from './people.js';
 import { render } from './render.js';
+import { showSavedPill } from '../panel.js';
 import { api } from '../../services/api.js';
 import { computeTotals } from '../../state/bill.js';
 import { emit, state, ui } from '../../state/store.js';
@@ -47,6 +48,7 @@ export async function confirmBill() {
     const bill = res.data;
     state.convertFrom = null;
     state.saved = bill;
+    showSavedPill(bill.total);
     state.lines = [];
     state.questions = [];
     clearInsights();

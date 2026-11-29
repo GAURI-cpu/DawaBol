@@ -64,6 +64,8 @@ export function showHeard(text) {
   heard.textContent = text || '…';
   heard.dataset.filled = text ? '1' : '';
   heard.title = text || '';          // the caption shows 2 lines at most; the full text is in the tooltip
+  const echo = $('counter-heard');      // the current-sale card shows what was said, on the right
+  if (echo && text) echo.textContent = '“' + text + '”';
   showCaption();
 }
 

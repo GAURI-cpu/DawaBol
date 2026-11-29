@@ -505,10 +505,10 @@ test('detectCounter: an ordinary order is not a counter command', () =>
   eq([P.detectCounter('Dolo do, Pan-D ek'), P.detectCounter('Dolo 650 do patta')], [null, null]));
 
 /* ---------- one voice command router ---------- */
-const actionOf = r => (r ? r.action + (r.view ? ':' + r.view : '') + (r.mode ? ':' + r.mode : '') : null);
+const actionOf = r => (r ? r.action + (r.view ? ':' + r.view : '') + (r.mode ? ':' + r.mode : '') + (r.theme ? ':' + r.theme : '') : null);
 test('routeCommand: every phrase in the command table maps to its action', () => {
   P.VOICE_COMMANDS.forEach(c => c.say.forEach(phrase => {
-    const want = c.action + (c.view ? ':' + c.view : '') + (c.mode ? ':' + c.mode : '');
+    const want = c.action + (c.view ? ':' + c.view : '') + (c.mode ? ':' + c.mode : '') + (c.theme ? ':' + c.theme : '');
     eq(actionOf(P.routeCommand(phrase)), want, phrase);
   }));
 });
@@ -521,7 +521,8 @@ test('routeCommand: misspelled / misheard variants still work (1–2 per command
     today: ['aaj ka hisab', 'aj ki sale'], check: ['parchee check', 'parchi chek'], camera: ['foto lo', 'scan kro'],
     reset: ['riset karo'], 'tab:stock': ['stok kholo'], 'tab:today': ['aaj kolo'], 'tab:sheet': ['sheet kolo'],
     'tab:settings': ['setings kholo'], 'tab:counter': ['bil kholo'], 'tab:alerts': ['alart kholo'], 'mode:silent': ['silent mod', 'chup rho'],
-    'mode:discreet': ['dhire bolo'], 'mode:normal': ['bolna suru karo'], help: ['helpp', 'kya kya bol sakte he']
+    'mode:discreet': ['dhire bolo'], 'mode:normal': ['bolna suru karo'], help: ['helpp', 'kya kya bol sakte he'],
+    'theme:dark': ['darak mode', 'dark mod'], 'theme:light': ['light mod'], 'theme:auto': ['auto theme']
   };
   Object.entries(variants).forEach(([want, list]) => list.forEach(v => eq(actionOf(P.routeCommand(v)), want, v)));
 });
@@ -564,8 +565,8 @@ test('destructive commands are marked; only "haan" within 10 s proceeds', () => 
 });
 test('help lists every command (grouped), each with an example to say', () => {
   const groups = P.helpGroups();
-  const listed = groups.flatMap(g => g.items.map(i => i.action + (i.view ? ':' + i.view : '') + (i.mode ? ':' + i.mode : '')));
-  const all = P.VOICE_COMMANDS.map(c => c.action + (c.view ? ':' + c.view : '') + (c.mode ? ':' + c.mode : ''))
+  const listed = groups.flatMap(g => g.items.map(i => i.action + (i.view ? ':' + i.view : '') + (i.mode ? ':' + i.mode : '') + (i.theme ? ':' + i.theme : '')));
+  const all = P.VOICE_COMMANDS.map(c => c.action + (c.view ? ':' + c.view : '') + (c.mode ? ':' + c.mode : '') + (c.theme ? ':' + c.theme : ''))
     .concat(P.ARG_COMMANDS.map(c => c.action));
   eq(all.filter(a => !listed.includes(a)), [], 'missing from help');
   eq(groups.every(g => g.items.every(i => i.example)), true, 'examples');

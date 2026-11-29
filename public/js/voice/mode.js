@@ -32,7 +32,7 @@ export function renderVoiceControls() {
     btn.setAttribute('aria-label', t('voiceBtn', { mode: t('mode_' + mode) }));
     btn.title = t('voiceBtn', { mode: t('mode_' + mode) });
   }
-  document.querySelectorAll('#voice-menu [data-voice-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.voiceMode === mode)));
+  document.querySelectorAll('[data-voice-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.voiceMode === mode)));
   document.querySelectorAll('input[name="voice-mode"]').forEach(r => { r.checked = r.value === mode; });
   const beep = $('set-beep');
   if (beep) beep.checked = voiceOut.getBeep();
@@ -68,6 +68,8 @@ export function setupVoiceControls() {
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { openMenu(false); btn.focus(); } });
   }
+  // Desktop sidebar: Normal / Discreet / Silent as a segmented control.
+  document.querySelectorAll('.sidebar-tools [data-voice-mode]').forEach(b => b.addEventListener('click', () => setVoiceMode(b.dataset.voiceMode, 'menu')));
   document.querySelectorAll('input[name="voice-mode"]').forEach(r => r.addEventListener('change', () => {
     if (r.checked) setVoiceMode(r.value, 'settings');
   }));

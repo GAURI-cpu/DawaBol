@@ -17,7 +17,8 @@ export function openHelp() {
     g.items.forEach(item => {
       const label = t('cmd_' + item.action) +
         (item.view ? ': ' + (item.view === 'settings' ? t('settingsTitle') : item.view === 'counter' ? t('tabCounter') : t('tab' + item.view.charAt(0).toUpperCase() + item.view.slice(1))) : '') +
-        (item.mode ? ': ' + t('mode_' + item.mode) : '');
+        (item.mode ? ': ' + t('mode_' + item.mode) : '') +
+        (item.theme ? ': ' + t('theme_' + item.theme) : '');
       const b = button('help-item', null, () => { closeSheets(); return processText(item.example); });
       b.appendChild(el('span', 'help-say', '“' + item.example + '”'));
       b.appendChild(el('span', 'help-what', label));

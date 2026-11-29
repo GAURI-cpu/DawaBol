@@ -6,7 +6,7 @@ const { store } = require('../db/store');
 const { FORMS, normaliseItem } = require('./catalogue');
 const { getItem } = require('./matching');
 const { addItem } = require('./indexes');
-const { addToBatch, setStockTo, setHeadBatch } = require('./batches');
+const { addToBatch, setStockTo, setHeadBatch, setHeadPrice } = require('./batches');
 const { checkGstRate } = require('./pricing');
 const { bad, cleanText, round2, positive, EXPIRY_RE } = require('../http/validate');
 
@@ -90,7 +90,7 @@ function patchItem(item, body) {
   if (body.gstRate !== undefined) changes.gstRate = checkGstRate(body.gstRate, true);
   if (!Object.keys(changes).length) throw bad('nothing to change');
   const { stock, batch, expiry, ...rest } = changes;
-  if (rest.price !== undefined && rest.price !== item.price) recordPriceChange(item, item.price, rest.price, 'edit');
+  if (rest.price !== undefined && rest.price !== item.price) { recordPriceChange(item, item.price, rest.price, 'edit'); setHeadPrice(item, rest.price); }
   Object.assign(item, rest);
   // Batch / expiry correct the batch given next; a stock correction goes through the batches too.
   if (batch !== undefined || expiry !== undefined) setHeadBatch(item, batch, expiry);
@@ -119,20 +119,29 @@ function prepareStockIn(lines) {
   });
 }
 
-// Add checked stock-in lines ({ item, qty, unit, packs, extras, rate? }) to stock, each into its batch,
-// and record the purchase. Returns the purchase.
-function applyStockIn(prepared, supplier) {
-  const lines = prepared.map(({ item, qty, unit, packs, extras, rate }) => {
-    addToBatch(item, extras.batch || '', extras.expiry || '', packs);
+// Add checked stock-in lines ({ item, qty, unit, packs, extras, rate?, free?, gst? }) to stock, each into its batch
+// (the batch keeps its MRP, rate, GST and the bill it came on), and record the purchase. meta: { invoiceNo,
+// invoiceDate, billTotal, source } of a scanned purchase bill. Returns the purchase.
+function applyStockIn(prepared, supplier, meta) {
+  const m = meta || {};
+  const lines = prepared.map(({ item, qty, unit, packs, extras, rate, free, gst }) => {
     if (extras.price && extras.price !== item.price) { recordPriceChange(item, item.price, extras.price, 'stock-in'); item.price = extras.price; }
+    addToBatch(item, extras.batch || '', extras.expiry || '', packs, {
+      mrp: extras.price, rate, gst, supplier: supplier || '', invoiceNo: m.invoiceNo, invoiceDate: m.invoiceDate });
     const line = { id: item.id, name: item.name, qty, unit, batch: extras.batch || '', expiry: extras.expiry || '', price: extras.price || item.price };
     if (rate) line.rate = rate;
+    if (free) line.free = free;
+    if (gst !== undefined && gst !== null) line.gst = gst;
     return line;
   });
   const lastNo = store.db.purchases.reduce((max, x) => Math.max(max, x.purchaseNo || 0), 500);
   const purchase = { purchaseNo: lastNo + 1, time: new Date().toISOString(), supplier: supplier || '', lines };
+  if (m.invoiceNo) purchase.invoiceNo = m.invoiceNo;
+  if (m.invoiceDate) purchase.invoiceDate = m.invoiceDate;
+  if (m.billTotal > 0) purchase.billTotal = m.billTotal;
+  if (m.source) purchase.source = m.source;
   store.db.purchases.push(purchase);
   return purchase;
 }
 
-module.exports = { checkExtras, createItem, patchItem, prepareStockIn, applyStockIn };
+module.exports = { checkExtras, createItem, patchItem, prepareStockIn, applyStockIn, titleWords };

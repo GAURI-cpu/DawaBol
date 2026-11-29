@@ -1,0 +1,11 @@
+MEDILINK PHARMA AGENCIES
+Shop 4, Civil Lines, Ludhiana
+Inv No. ML-7781     Dt. 05-11-26
+Party: Shivam Pharma
+Sr  Particulars              HSN       Batch    Expiry   Qty    MRP     PTR     GST%  Amount
+1   AUGMENTIN 625 DUO        30042019  AG625    Jan-28   10+2   223.40  165.50  12    1655.00
+    TABLETS 10'S
+2   SHELCAL 500 CALCIUM +    21069099  SC500    11/27    6      120.00  86.00   12    516.00
+    VITAMIN D3 TAB
+3   OMEZ 20 CAPSULES         30049099  OM2020   04/2029  15     58.00   41.20   12    618.00
+Net Amount 2789.00

@@ -36,6 +36,7 @@ export const state = {
   convertFrom: null,         // "Bill do": the quick sale (bill number) being turned into a customer bill
   afterSave: null,           // "print karo" / "WhatsApp bhejo" said before saving: done right after the save
   lastQuick: null,           // the quick sale saved last: { bill, at } ("undo" within 10 s, "bill banao")
+  scan: null,                // a scanned purchase bill being reviewed (screens/stock/scan.js)
   queue: Promise.resolve()   // makes sure one utterance is finished before the next starts
 };
 

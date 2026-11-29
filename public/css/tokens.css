@@ -1,73 +1,136 @@
 /* ==========================================================================
-   Pharmi design tokens — "Honey chai". Every colour, size, radius, shadow, layer and
-   duration in the app comes from here. Nothing else in the CSS uses a raw value for these.
+   Pharmi design tokens — "Neon clinic". Two themes as variable sets:
+     :root[data-theme="dark"]  (default) neon green on night green, glass cards
+     :root[data-theme="light"] clinic light: white cards, deep green, no glows
+   Every colour, spacing, radius, type size, shadow, layer and duration comes from here; components use
+   only these variables. The theme is set before first paint (inline script in index.html, then ui/theme.js).
    ========================================================================== */
 :root {
-  /* ---- Colour: surfaces and ink ---- */
-  --bg:            #FFF8EC;   /* page, warm cream */
-  --surface:       #FFFFFF;   /* cards, rows */
-  --surface-warm:  #FCE9C6;   /* caption, questions, selected states */
-  --surface-sunk:  #FBF1DF;   /* skeletons, table head, tax breakdown */
-  --border:        #F0DDB8;
-  --border-input:  #A6804F;   /* 3:1 against white so a text box edge is visible */
-  --ink:           #3A2A14;   /* main text (13.9:1 on --bg) */
-  --ink-soft:      #6B5233;   /* secondary text (6.9:1 on --bg) */
-
-  /* ---- Colour: brand ---- */
-  --primary:       #5A3A1E;   /* chai brown: primary buttons, active tab, totals */
-  --primary-dark:  #4A2F17;
-  --on-primary:    #FFE7B8;
-  --accent:        #E8A33D;   /* honey gold: mic, focus ring, badges */
-  --on-accent:     #3A2A14;
-  --accent-soft:   #FFF1D6;   /* hover */
-
-  /* ---- Colour: status (background + ink pairs, all ≥ 4.5:1) ---- */
-  --ok-bg:     #EAF1DC; --ok-ink:     #3E5A1E; --ok-line:     #C9DBAE;
-  --low-bg:    #FDEFD3; --low-ink:    #7A4A00; --low-line:    #F1D49B;
-  --warn-bg:   #FBE0D6; --warn-ink:   #8E2E12; --warn-line:   #F2C2AF;
-  --danger-bg: #FCE3E1; --danger-ink: #A3261E; --danger-line: #F3BDB8;
-  --info-bg:   #E7EEF5; --info-ink:   #2C4A66; --info-line:   #C6D5E4;
-  --danger-dark: #861E17;   /* hover on a solid danger button */
-  --disabled:  #D9C7A6;
-
-  /* ---- Print: black on white for printers ---- */
-  --print-paper: #FFFFFF; --print-ink: #000000; --print-muted: #555555; --print-head: #444444;
-  --print-line: #999999;  --print-rule: #DDDDDD;
-
-  /* ---- Spacing scale: 4 / 8 / 12 / 16 / 24 / 32 ---- */
+  /* ---- Spacing: 4 / 8 / 12 / 16 / 24 / 32 ---- */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
-
-  /* ---- Radii: 8 / 12 / 20 (and fully round) ---- */
-  --r-sm: 8px; --r-md: 12px; --r-lg: 20px; --r-pill: 999px;
-
-  /* ---- Type scale: 12 / 14 / 16 / 20 / 28 / 56 ---- */
-  --fs-xs: 12px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 20px; --fs-xl: 28px; --fs-hero: 56px;
-  --fw-regular: 400; --fw-medium: 500; --fw-semi: 600; --fw-bold: 700; --fw-heavy: 800;
+  /* ---- Radii ---- */
+  --r-sm: 8px; --r-md: 12px; --r-card: 18px; --r-lg: 20px; --r-pill: 999px;
+  /* ---- Type: body Inter, headings and the total Space Grotesk ---- */
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --fs-xs: 12px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 20px; --fs-xl: 28px; --fs-hero: 52px;
+  --fs-total-desk: 72px; --fs-panel: 34px; --fs-brand: 22px;
+  --fw-regular: 400; --fw-medium: 500; --fw-semi: 600; --fw-bold: 700; --fw-heavy: 700;
   --lh-tight: 1.2; --lh-body: 1.5;
-  --font: "Mukta", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
-
-  /* ---- Shadows: two levels ---- */
-  --shadow-1: 0 2px 8px rgba(58, 42, 20, 0.08);      /* raised: caption, sticky footers */
-  --shadow-2: 0 12px 32px rgba(58, 42, 20, 0.22);    /* floating: menus, toasts, sheets */
-  --ring-1: rgba(232, 163, 61, 0.35);                /* the mic's listening rings (accent) */
-  --ring-2: rgba(232, 163, 61, 0.15);
-  --scrim:  rgba(58, 42, 20, 0.35);                  /* behind a bottom sheet */
-
   /* ---- Layers ---- */
   --z-sticky: 5; --z-dock: 10; --z-header: 20; --z-toast: 30; --z-sheet: 40; --z-overlay: 50;
-
-  /* ---- Motion: 150 / 250 / 400 ms (all off with prefers-reduced-motion) ---- */
-  --dur-fast: 150ms; --dur-base: 250ms; --dur-slow: 400ms;
+  /* ---- Motion: 150 / 250 / 400 ms (off with prefers-reduced-motion) ---- */
+  --dur-fast: 150ms; --dur-base: 250ms; --dur-slow: 400ms; --float: 6s;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-
   /* ---- Sizes ---- */
-  --tap: 44px;               /* smallest touch target */
-  --tap-lg: 52px;
-  --icon: 22px;
-  --mic: 64px;
-  --topbar-h: 60px;          /* measured by ui/shell.js */
-  --dock-h: 160px;
-  --frame-bg: #F6E7CC;       /* wide screens: the page around the phone frame */
+  --tap: 44px; --tap-lg: 52px; --icon: 22px;
+  --mic: 70px; --mic-desk: 78px;
+  --sidebar: 248px; --panel: 340px;
+  --topbar-h: 64px;          /* measured by ui/shell.js */
+  --dock-h: 150px;          /* the floating mic dock, measured by ui/shell.js */
+  --nav-h: 61px;            /* the bottom tabs (0 on desktop), measured */
+  --dock-gap: 24px;         /* main ends this far above the dock when scrolled to the bottom */
+  --dot-size: 22px;
+  --glass-blur: 14px;
+}
+@media (min-width: 640px) { :root { --dot-size: 26px; } }
+@media (min-width: 1024px) and (max-width: 1279px) { :root { --panel: 300px; } }
+
+/* ---------------- Dark: Neon clinic (default) ---------------- */
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --page-bg: radial-gradient(ellipse at 60% 35%, #0E3326 0%, #06201A 45%, #03120D 100%);
+  --page-base: #06201A;
+  --dots: rgba(80, 240, 170, 0.08);
+  --bg: #06201A;                          /* solid backing for sticky bars */
+  --surface: rgba(12, 42, 32, 0.55);      /* glass */
+  --surface-solid: #0C2A20;               /* glass without backdrop-filter, menus, toasts */
+  --surface-warm: rgba(61, 245, 166, 0.08);
+  --surface-sunk: rgba(236, 255, 246, 0.04);
+  --border: rgba(80, 240, 170, 0.18);
+  --divider: rgba(80, 240, 170, 0.12);
+  --border-input: rgba(80, 240, 170, 0.38);
+  --border-btn: rgba(80, 240, 170, 0.3);
+  --ink: #ECFFF6;
+  --ink-soft: #9CC4B3;
+  --primary: #3DF5A6; --primary-dark: #6FF8BE; --on-primary: #03140D;
+  --accent: #3DF5A6;  --on-accent: #03140D;
+  --accent-soft: rgba(61, 245, 166, 0.1);
+  --accent-line: rgba(61, 245, 166, 0.28);
+  --ok-bg: rgba(198, 243, 107, 0.1);   --ok-ink: #C6F36B;    --ok-line: rgba(198, 243, 107, 0.3);
+  --low-bg: rgba(255, 181, 71, 0.12);  --low-ink: #FFB547;   --low-line: rgba(255, 181, 71, 0.3);   --on-low: #03140D;
+  --warn-bg: rgba(255, 181, 71, 0.1);  --warn-ink: #FFB547;  --warn-line: rgba(255, 181, 71, 0.3);
+  --danger-bg: rgba(255, 92, 122, 0.12); --danger-ink: #FF5C7A; --danger-line: rgba(255, 92, 122, 0.35); --on-danger: #03140D;
+  --danger-dark: #FF7F97;
+  --info-bg: rgba(61, 245, 166, 0.1);  --info-ink: #3DF5A6;  --info-line: rgba(61, 245, 166, 0.3);
+  --urgent-bg: #D92D4F; --urgent-ink: #FFFFFF;   /* the brief's #FF5C7A, darkened so white digits pass AA (4.7:1) */
+  --disabled: rgba(236, 255, 246, 0.25);
+  --nav-bg: rgba(3, 18, 13, 0.7);
+  --dock-bg: rgba(12, 42, 32, 0.85);      /* surface at 85 %: no text shows through the mic dock */
+  --scrim: rgba(1, 8, 5, 0.6);
+  --shadow-1: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --shadow-2: 0 16px 40px rgba(0, 0, 0, 0.45);
+  /* Glow ONLY on the mic, the big total and the current-sale card */
+  --glow-mic: 0 0 0 8px rgba(61, 245, 166, 0.12), 0 0 34px rgba(61, 245, 166, 0.55);
+  --glow-mic-on: 0 0 0 10px rgba(61, 245, 166, 0.18), 0 0 48px rgba(61, 245, 166, 0.75);
+  --glow-total: 0 0 28px rgba(61, 245, 166, 0.45);
+  --glow-card: 0 0 40px rgba(61, 245, 166, 0.08);
+  --ring-1: rgba(61, 245, 166, 0.35); --ring-2: rgba(61, 245, 166, 0.15);
+  --logo-bg: #3DF5A6; --logo-fg: #03140D;
+  --art-filter: hue-rotate(-32deg);          /* the cyan illustration in the green palette */
+  --card-shadow: none;
+}
+
+/* ---------------- Light: Clinic light ---------------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page-bg: radial-gradient(ellipse at 60% 35%, #E3F7EC 0%, #F1FBF6 45%, #FFFFFF 100%);
+  --page-base: #F1FBF6;
+  --dots: rgba(11, 138, 95, 0.07);
+  --bg: #F1FBF6;
+  --surface: rgba(255, 255, 255, 0.82);
+  --surface-solid: #FFFFFF;
+  --surface-warm: #E9F7F0;
+  --surface-sunk: #F4FBF7;
+  --border: #CFEBDD;
+  --divider: #E1F2E9;
+  --border-input: #7FB79F;
+  --border-btn: #9FCFB8;
+  --ink: #0B2A1F;
+  --ink-soft: #4E6F62;
+  /* deep green: the brief's #0B8A5F, darkened slightly so white text on it (and it as small text) passes AA */
+  --primary: #087A54; --primary-dark: #06603F; --on-primary: #FFFFFF;
+  --accent: #087A54;  --on-accent: #FFFFFF;
+  --accent-soft: #E3F5EC;
+  --accent-line: #9FCFB8;
+  /* success is #5E8F0F in the brief; darkened slightly so small text passes AA on white */
+  --ok-bg: #EEF6E0;   --ok-ink: #4E7A0A;   --ok-line: #C9DFA6;
+  --low-bg: #FFF3DC;  --low-ink: #9A5B00;  --low-line: #F2D59A;  --on-low: #FFFFFF;
+  --warn-bg: #FFF3DC; --warn-ink: #9A5B00; --warn-line: #F2D59A;
+  --danger-bg: #FCE6EA; --danger-ink: #C2283F; --danger-line: #F2B8C2; --on-danger: #FFFFFF;
+  --danger-dark: #A11F34;
+  --info-bg: #E3F5EC; --info-ink: #0B7A54; --info-line: #9FCFB8;
+  --urgent-bg: #C2283F; --urgent-ink: #FFFFFF;
+  --disabled: #B9D3C7;
+  --nav-bg: rgba(255, 255, 255, 0.85);
+  --dock-bg: rgba(255, 255, 255, 0.85);
+  --scrim: rgba(11, 42, 31, 0.35);
+  --shadow-1: 0 4px 14px rgba(11, 60, 40, 0.06);
+  --shadow-2: 0 16px 40px rgba(11, 60, 40, 0.16);
+  --glow-mic: 0 8px 20px rgba(11, 138, 95, 0.3);
+  --glow-mic-on: 0 0 0 8px rgba(11, 138, 95, 0.14), 0 8px 20px rgba(11, 138, 95, 0.35);
+  --glow-total: none;
+  --glow-card: 0 8px 30px rgba(11, 60, 40, 0.08);
+  --ring-1: rgba(11, 138, 95, 0.25); --ring-2: rgba(11, 138, 95, 0.1);
+  --logo-bg: #0B8A5F; --logo-fg: #FFFFFF;
+  --art-filter: hue-rotate(-32deg) saturate(1.3) brightness(0.55);
+  --card-shadow: 0 8px 30px rgba(11, 60, 40, 0.08);
+}
+
+/* Print always uses plain black on white (screens.css @media print). */
+:root {
+  --print-paper: #FFFFFF; --print-ink: #000000; --print-muted: #555555; --print-head: #444444;
+  --print-line: #999999; --print-rule: #DDDDDD;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -5,17 +5,18 @@
  *
  * Writes to public/:
  *   icon-192.png, icon-512.png       round icon on a transparent background
- *   apple-touch-icon.png (180×180)   on a solid honey square (iOS rounds the corners itself)
- *   icon-maskable-512.png            icon at 80% size, centred on a solid honey square (Android)
+ *   apple-touch-icon.png (180×180)   on a solid night-green square (iOS rounds the corners itself)
+ *   icon-maskable-512.png            icon at 80% size, centred on a solid night-green square (Android)
  */
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
 const OUT = path.join(__dirname, '..', 'public');
-const HONEY = [0xE8, 0xA3, 0x3D];
-const WHITE = [0xFF, 0xFF, 0xFF];
-const BROWN = [0x5A, 0x3A, 0x1E];
+// Neon clinic (dark theme): neon green circle, deep green cross and sound waves, on the night page colour.
+const GREEN = [0x3D, 0xF5, 0xA6];
+const INK = [0x03, 0x14, 0x0D];
+const NIGHT = [0x03, 0x12, 0x0D];
 const SS = 4;   // samples per pixel side
 
 /* ---------------- The icon, in the SVG's own 120 × 120 units ---------------- */
@@ -46,12 +47,12 @@ function arc(sx, sy, r, len, sw) {
 const arcSmall = arc(88, 46, 20, 28, 6);   // M88 46a20 20 0 0 1 0 28
 const arcBig = arc(98, 36, 34, 48, 6);     // M98 36a34 34 0 0 1 0 48
 
-// Colour at a point of the icon (topmost shape wins), or null outside the honey circle.
+// Colour at a point of the icon (topmost shape wins), or null outside the round icon.
 function iconColour(x, y) {
   if ((x - 60) ** 2 + (y - 60) ** 2 > 60 * 60) return null;
-  if (arcSmall(x, y) || arcBig(x, y)) return BROWN;
-  if (inRoundRect(x, y, 40, 30, 20, 60, 5) || inRoundRect(x, y, 20, 50, 60, 20, 5)) return WHITE;
-  return HONEY;
+  if (arcSmall(x, y) || arcBig(x, y)) return INK;
+  if (inRoundRect(x, y, 40, 30, 20, 60, 5) || inRoundRect(x, y, 20, 50, 60, 20, 5)) return INK;
+  return GREEN;
 }
 
 /* ---------------- Rasterise ---------------- */
@@ -117,8 +118,8 @@ function png(size, rgba) {
 const FILES = [
   ['icon-192.png', 192, 1, null],
   ['icon-512.png', 512, 1, null],
-  ['apple-touch-icon.png', 180, 1, HONEY],
-  ['icon-maskable-512.png', 512, 0.8, HONEY]
+  ['apple-touch-icon.png', 180, 1, NIGHT],
+  ['icon-maskable-512.png', 512, 0.8, NIGHT]
 ];
 for (const [name, size, scale, bg] of FILES) {
   const file = path.join(OUT, name);

@@ -172,6 +172,14 @@ export async function runSheetCommand(cmd) {
   }
   if (cmd.type === 'addToStock') return sheetToStock();
   if (state.sheet.addedToStock) return say(t('sheetAlready'));
+  if (cmd.type === 'removeRow') {
+    const gone = rows[cmd.row - 1];
+    if (!gone) return say(t('sheetNoRow'));
+    rows.splice(cmd.row - 1, 1);
+    state.sheetQuestions = state.sheetQuestions.filter(q => q.rowKey !== gone.key);
+    renderSheet(); render(); scheduleSheetSave();
+    return say(t('sheetRemoved'));
+  }
   if (cmd.type === 'removeLast') {
     const last = rows.pop();
     if (!last) return say(t('sheetEmptyErr'));

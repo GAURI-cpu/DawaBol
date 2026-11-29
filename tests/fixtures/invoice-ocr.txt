@@ -1,0 +1,8 @@
+CITY DRUG HOUSE
+Near Bus Stand, Tohana
+lnvoice No : CDH-1192   Date : 28/10/2026
+| Item Description | Batch | Exp. | Qty | Free | M.R.P | Rate | GST | Amt |
+| Azithral 500 Tab 5's | AZ5501 | O9/27 | 1O | | 119.0O | 88.50 | 12 | 885.00 |
+| Montair LC Tab 10's | ML7712 | Mar-28 | 5 | 1 | 245.00 | 181.20 | 12 | 906.00 |
+| Pan 40 Tab l5's | P1182 | 1/27 | 8 | | 160.00 | 118.40 | 12 | 947.2O |
+Grand Total 2738.20

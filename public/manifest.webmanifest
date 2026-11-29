@@ -3,8 +3,8 @@
   "short_name": "Pharmi",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FFF8EC",
-  "theme_color": "#5A3A1E",
+  "background_color": "#03120D",
+  "theme_color": "#03120D",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },

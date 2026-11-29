@@ -9,7 +9,7 @@ const { HttpError } = require('../http/validate');
 function register(r) {
   // GET /api/health
   r.get('/api/health', () => ({ ok: true, source: store.db.source, stockCount: store.db.stock.length,
-    billCount: store.db.bills.length, schemaVersion: SCHEMA_VERSION }));
+    billCount: store.db.bills.length, schemaVersion: SCHEMA_VERSION, ai: !!process.env.GEMINI_API_KEY }));
 
   // POST /api/reset — rebuild from the source files, clear bills and aliases (shop details are kept)
   r.post('/api/reset', async () => {

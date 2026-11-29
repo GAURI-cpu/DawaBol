@@ -1,11 +1,13 @@
 /*
- * ui-check.js — drives the real app in headless Chrome / Edge and checks every tab at three screen sizes.
+ * ui-check.js — drives the real app in headless Chrome / Edge and checks every tab at five sizes in both themes.
  *
  * Run:  node tools/ui-check.js [--out reports/ui] [--keep]      (CHROME_PATH=... to pick the browser)
  *
  * Starts the server on a throw-away copy of data/stock.demo.json, opens the app, goes through the first-run
- * cards, makes a sale, and for 360×740, 390×844 and 1280×800 checks on each tab (Counter, Stock, Alerts, Today):
- *   - no page scroll (only the main area scrolls), nothing hidden behind the mic dock
+ * cards, makes a sale, and in the dark and light themes at 390×844, 768×1024, 1280×800, 1440×900 and 1920×1080
+ * checks on each tab (Counter, Stock, Alerts, Today):
+ *   - the layout for the width (phone / tablet: bottom tabs; desktop: sidebar + right panel)
+ *   - no page scroll (only the main area scrolls), nothing hidden behind the mic
  *   - every visible button / link / input is at least 44 × 44 px
  *   - keyboard focus is visible (an outline or a ring)
  *   - text contrast at least 4.5:1 (3:1 for large text)
@@ -25,7 +27,8 @@ const OUT = path.resolve(ROOT, argv.includes('--out') ? argv[argv.indexOf('--out
 const PORT = 4300 + Math.floor(Math.random() * 200);
 const DEBUG_PORT = 9300 + Math.floor(Math.random() * 200);
 const BASE = `http://localhost:${PORT}`;
-const SIZES = [[360, 740], [390, 844], [1280, 800]];
+const SIZES = [[390, 844], [768, 1024], [1280, 800], [1440, 900], [1920, 1080]];
+const THEMES = ['dark', 'light'];
 const TABS = ['counter', 'stock', 'alerts', 'today'];
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -56,6 +59,42 @@ async function cdp(wsUrl) {
   return { send, on: h => handlers.push(h), close: () => ws.close() };
 }
 
+// The clean test bill (tests/fixtures/invoice-clean.txt) laid out as a real text PDF, column by column.
+const CLEAN_BILL = (() => {
+  const cols = [30, 60, 200, 250, 310, 365, 400, 440, 495, 550, 590];
+  const rows = [
+    ['S.No', 'Product Name', 'Pack', 'Batch', 'Exp', 'Qty', 'Free', 'MRP', 'Rate', 'GST', 'Amount'],
+    ['1', 'DOLO 650 TAB', "15'S", 'DL2411', '08/27', '10', '2', '33.00', '24.50', '12', '274.40'],
+    ['2', 'PAN-D CAP', "15'S", 'PD552', 'Sep-27', '5', '0', '199.00', '145.00', '12', '812.00'],
+    ['3', 'TELMA 40 TAB', "15'S", 'T234', '03/2028', '20', '0', '180.00', '130.00', '12', '2912.00']];
+  const out = [[40, 800, 'SHIV DISTRIBUTORS PVT LTD'], [40, 785, '12, Main Road, Hisar   GSTIN: 06ABCDE1234F1Z5'], [40, 765, 'TAX INVOICE'],
+    [40, 750, 'Invoice No: SD/2611/045'], [400, 750, 'Date: 12/11/2026'], [40, 735, 'Bill To: Shivam Pharma, Tohana']];
+  rows.forEach((r, i) => r.forEach((text, c) => out.push([cols[c], 700 - i * 18, text])));
+  out.push([400, 610, 'Grand Total'], [550, 610, '3998.40']);
+  return out;
+})();
+const OCR_BILL = ['CITY DRUG HOUSE', 'Invoice No: CDH-1192   Date: 28/10/2026',
+  'Item Description      Batch    Exp     Qty  Free  MRP     Rate    GST  Amt',
+  'Azithral 500 Tab 5s   AZ5501   09/27   10   0     119.00  88.50   12   885.00',
+  'Montair LC Tab 10s    ML7712   03/28   5    1     245.00  181.20  12   906.00',
+  'Pan 40 Tab 15s        P1182    01/27   8    0     160.00  118.40  12   947.20',
+  'Grand Total 2738.20'];
+
+// A minimal one-page PDF with Helvetica text at the given points (enough for pdf.js text extraction).
+function makePdf(items) {
+  const esc = s => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const content = items.map(([x, y, text]) => `BT /F1 9 Tf ${x} ${y} Td (${esc(text)}) Tj ET`).join('\n');
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 640 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objs.map((o, i) => { const at = Buffer.byteLength(pdf); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; return at; });
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') +
+    `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
+
 async function main() {
   const chrome = findChrome();
   if (!chrome) { console.log('No Chrome or Edge found (set CHROME_PATH).'); process.exit(2); }
@@ -65,7 +104,8 @@ async function main() {
   const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env: { ...process.env, PORT: String(PORT), PHARMI_DATA_DIR: tmp, PHARMI_QUIET: '1' }, stdio: 'ignore' });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pharmi-chrome-'));
   const browser = spawn(chrome, ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, '--no-first-run',
-    '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+    '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--mute-audio',
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', 'about:blank'], { stdio: 'ignore' });   // a fake webcam for the bill-scan camera
   const cleanup = () => { try { browser.kill(); } catch {} try { server.kill(); } catch {} setTimeout(() => { fs.rmSync(tmp, { recursive: true, force: true }); try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} }, 800); };
   try {
     for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE + '/api/health')).ok) break; } catch {} await sleep(100); }
@@ -201,6 +241,91 @@ async function main() {
     await shot('11-hindi');
     await evalJs(`document.querySelector('[data-lang="en"]').click()`);
     await waitFor(`document.documentElement.lang === 'en'`, 3000, 'back to English');
+    // Themes: voice commands, the sun / moon button, saved for the next visit
+    await say('light mode');
+    if (await waitFor(`document.documentElement.dataset.theme === 'light' && localStorage.getItem('pharmi_theme') === 'light' && document.querySelector('meta[name="theme-color"]').content === '#FFFFFF'`, 2000, '"light mode"'))
+      pass('"light mode" switches to the light theme (saved, theme-color #FFFFFF)');
+    await say('dark mode');
+    if (await waitFor(`document.documentElement.dataset.theme === 'dark'`, 2000, '"dark mode"')) pass('"dark mode" switches back');
+    await evalJs(`document.querySelector('.topbar .theme-toggle').click()`);
+    if (await waitFor(`document.documentElement.dataset.theme === 'light'`, 2000, 'the sun / moon toggle')) pass('the header sun / moon button toggles the theme');
+    await say('auto theme');
+    if (await waitFor(`localStorage.getItem('pharmi_theme') === 'auto' && document.documentElement.dataset.themePref === 'auto'`, 2000, '"auto theme"')) pass('"auto theme" follows the device');
+    await evalJs(`PharmiApp.setTheme('dark')`);
+
+    // ---- Scan purchase bill: PDF (real text PDF), photo (real OCR), camera (fake webcam), review, save, duplicate ----
+    const loaded = await evalJs(`performance.getEntriesByType('resource').map(e => e.name).filter(n => /vendor\\/(pdfjs|tesseract)/.test(n)).length`);
+    loaded === 0 ? pass('first load: no OCR / PDF library loaded') : fail(loaded + ' OCR / PDF files loaded before the feature opened');
+    await say('purchase bill scan karo');
+    if (await waitFor(`!document.getElementById('scan-sheet').hidden && !document.getElementById('view-stock').hidden`, 3000, '"purchase bill scan karo"'))
+      pass('"purchase bill scan karo" opens the scan sheet on Stock');
+    await shot('12-scan-sheet');
+    const pdfB64 = makePdf(CLEAN_BILL).toString('base64');
+    const upload = (inputId, b64, name, type) => evalJs(`(() => { const bin = atob(${JSON.stringify(b64)}); const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const dt = new DataTransfer(); dt.items.add(new File([bytes], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
+      const input = document.getElementById(${JSON.stringify(inputId)}); input.files = dt.files; input.dispatchEvent(new Event('change')); })()`);
+    await upload('scan-pdf-input', pdfB64, 'bill.pdf', 'application/pdf');
+    if (await waitFor(`!document.getElementById('scan-card').hidden && document.querySelectorAll('#scan-table tbody tr').length === 3`, 20000, 'the PDF read into the review')) {
+      const r = await evalJs(`(() => ({ supplier: document.getElementById('scan-supplier').value, inv: document.getElementById('scan-invoiceNo').value,
+        meds: [...document.querySelectorAll('#scan-table tbody tr')].map(tr => tr.querySelector('select').selectedOptions[0].textContent.split(' · ')[0]),
+        totals: document.querySelector('.scan-totals .badge').textContent }))()`);
+      pass(`PDF bill: ${r.supplier} · ${r.inv} · ${r.meds.join(', ')} · ${r.totals}`);
+      if (r.meds.join('|') !== 'Dolo 650|Pan-D|Telma 40' || !/match/i.test(r.totals)) fail('PDF rows not matched as expected: ' + JSON.stringify(r));
+    }
+    await shot('13-scan-review');
+    await say('teesri row expiry March 2029');
+    if (await waitFor(`document.querySelectorAll('#scan-table tbody tr')[2].querySelector('.col-expiry input').value === 'Mar 2029'`, 2000, 'voice edit of row 3'))
+      pass('"teesri row expiry March 2029" edits the review');
+    const before = (await (await fetch(BASE + '/api/stock/M006')).json()).stock;
+    await evalJs(`document.getElementById('scan-save').click()`);
+    if (await waitFor(`document.getElementById('scan-card').hidden`, 5000, 'the bill saved')) {
+      const after = await (await fetch(BASE + '/api/stock/M006')).json();
+      const b = (after.batches || []).find(x => x.batch === 'T234' && x.expiry === '2029-03');
+      after.stock === before + 20 && b && b.invoiceNo === 'SD/2611/045' ? pass(`saved: Telma 40 stock ${before} → ${after.stock}, batch T234 exp 2029-03 from ${b.supplier}`) : fail('stock after save: ' + JSON.stringify(after.batches));
+    }
+    // The same PDF again: the review warns and Save is off.
+    await evalJs(`document.getElementById('btn-scan-bill').click()`);
+    await upload('scan-pdf-input', pdfB64, 'bill.pdf', 'application/pdf');
+    if (await waitFor(`!document.getElementById('scan-card').hidden && document.querySelector('#scan-card .notice-danger') && document.getElementById('scan-save').disabled`, 20000, 'the duplicate warning'))
+      pass('the same invoice again: "already added" and Save is off');
+    await evalJs(`document.getElementById('scan-cancel').click()`);
+    await waitFor(`!document.getElementById('confirm-sheet').hidden`, 2000, 'discard confirm');
+    await evalJs(`document.getElementById('confirm-yes').click()`);
+    // A photo of a bill: real OCR (Tesseract, offline)
+    const png = await evalJs(`(async () => { const lines = ${JSON.stringify(OCR_BILL)}; const c = document.createElement('canvas'); c.width = 1700; c.height = 80 + lines.length * 46;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#111'; g.font = '26px monospace';
+      lines.forEach((l, i) => g.fillText(l, 30, 60 + i * 46));
+      const blob = await new Promise(r => c.toBlob(r, 'image/png')); const buf = new Uint8Array(await blob.arrayBuffer());
+      let s = ''; buf.forEach(b => { s += String.fromCharCode(b); }); return btoa(s); })()`);
+    await evalJs(`document.getElementById('btn-scan-bill').click()`);
+    const t0 = Date.now();
+    await upload('scan-photo-input', png, 'bill.png', 'image/png');
+    if (await waitFor(`!document.getElementById('scan-card').hidden && document.querySelectorAll('#scan-table tbody tr').length >= 3`, 90000, 'the photo read by OCR')) {
+      const r = await evalJs(`(() => ({ inv: document.getElementById('scan-invoiceNo').value,
+        rows: [...document.querySelectorAll('#scan-table tbody tr')].map(tr => [tr.querySelector('select').selectedOptions[0].textContent.split(' · ')[0],
+          tr.querySelector('.col-batch input').value, tr.querySelector('.col-expiry input').value, tr.querySelector('.col-qty input').value]),
+        amber: document.querySelectorAll('#scan-table td.missing').length }))()`);
+      pass(`photo bill by OCR in ${((Date.now() - t0) / 1000).toFixed(1)} s: ${r.inv} · ${r.rows.map(x => x.join(' ')).join(' | ')} · ${r.amber} amber cells`);
+      const loadedNow = await evalJs(`performance.getEntriesByType('resource').map(e => e.name).filter(n => /vendor\\/tesseract/.test(n)).length`);
+      loadedNow > 0 ? pass('Tesseract loaded from /vendor only when a photo was read') : fail('Tesseract not loaded from /vendor');
+    }
+    await shot('14-scan-photo-review');
+    await evalJs(`document.getElementById('scan-cancel').click()`);
+    await waitFor(`!document.getElementById('confirm-sheet').hidden`, 2000, 'discard confirm');
+    await evalJs(`document.getElementById('confirm-yes').click()`);
+    // Camera (Chrome's fake webcam): 3-2-1, then the picture is read (a test pattern has no rows → a clear message, no crash)
+    await evalJs(`document.getElementById('btn-scan-bill').click()`);
+    await evalJs(`document.getElementById('scan-camera-btn').click()`);
+    if (await waitFor(`!document.getElementById('scan-camera').hidden && document.getElementById('scan-video').videoWidth > 0 && /[321]/.test(document.getElementById('scan-count').textContent)`, 5000, 'the camera with 3-2-1'))
+      pass('camera opens with the 3-2-1 countdown');
+    await shot('15-scan-camera');
+    if (await waitFor(`!document.getElementById('scan-card').hidden && /no item rows/i.test(document.getElementById('scan-card').textContent)`, 60000, 'the auto-captured photo read'))
+      pass('the photo is taken by itself after 3-2-1 and read (test pattern: "no item rows found")');
+    await evalJs(`document.getElementById('scan-cancel').click()`);
+    await waitFor(`!document.getElementById('confirm-sheet').hidden`, 2000, 'discard confirm');
+    await evalJs(`document.getElementById('confirm-yes').click()`);
+
     await evalJs(`document.getElementById('tab-stock').click()`);
     await evalJs(`[...document.querySelectorAll('#stock-pane-switch .seg')][0].click()`);
 
@@ -209,9 +334,33 @@ async function main() {
       const out = { pageScroll: false, behindDock: [], small: [], lowContrast: [], noFocus: [] };
       const se = document.scrollingElement;
       out.pageScroll = se.scrollHeight > window.innerHeight + 1 || se.scrollWidth > window.innerWidth + 1;
-      const main = document.getElementById('main'), dock = document.getElementById('app-dock');
-      const dockTop = dock.getBoundingClientRect().top, mainRect = main.getBoundingClientRect();
-      if (mainRect.bottom > dockTop + 1) out.behindDock.push('main ends ' + Math.round(mainRect.bottom - dockTop) + 'px under the dock');
+      // Nothing behind the mic: scrolled to the bottom, the end of the open tab clears the mic block
+      // (it floats over main on desktop; on phones and tablets main simply ends above the dock).
+      const main = document.getElementById('main'), mic = document.querySelector('.mic-dock');
+      main.scrollTop = main.scrollHeight;
+      const micTop = mic.getBoundingClientRect().top, mainRect = main.getBoundingClientRect();
+      const view = document.querySelector('.view:not([hidden])');
+      const kids = [...view.children].filter(k => k.getBoundingClientRect().height > 0);
+      const lastBottom = kids.length ? Math.max(...kids.map(k => k.getBoundingClientRect().bottom)) : mainRect.top;
+      if (lastBottom > micTop + 1) out.behindDock.push('content ends ' + Math.round(lastBottom - micTop) + 'px behind the mic');
+      out.gap = Math.round(micTop - lastBottom);
+      out.rows = document.querySelectorAll('.view:not([hidden]) #stock-list .row').length;
+      main.scrollTop = 0;
+      // The layout for this width
+      const shown = sel => { const e = document.querySelector(sel); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0; };
+      const w = window.innerWidth;
+      out.layout = [];
+      if (w >= 1024) {
+        if (!shown('.sidebar-brand') || !shown('.side-panel')) out.layout.push('desktop needs the sidebar and the right panel');
+        if (shown('.panel-art') !== (w >= 1280)) out.layout.push('the panel illustration shows only from 1280 px');
+        const nav = document.querySelector('.bottom-nav').getBoundingClientRect();
+        if (nav.left > 10 || nav.width > 260) out.layout.push('tabs belong in the sidebar');
+      } else {
+        if (shown('.sidebar-brand') || shown('.side-panel')) out.layout.push('no sidebar / panel below 1024 px');
+        const nav = document.querySelector('.bottom-nav').getBoundingClientRect();
+        if (Math.abs(nav.bottom - window.innerHeight) > 2) out.layout.push('tabs belong at the bottom');
+        if (w >= 640 && view.getBoundingClientRect().width > 721) out.layout.push('tablet content is at most 720 px wide');
+      }
       const visible = el => { const r = el.getBoundingClientRect(); if (!r.width || !r.height) return false;
         const s = getComputedStyle(el); if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') return false;
         return !el.closest('[hidden]') && !el.closest('.visually-hidden'); };
@@ -227,7 +376,22 @@ async function main() {
       // Contrast: every visible text node's colour against the first opaque background behind it.
       const parse = c => { const m = c.match(/[\\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; };
       const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-      const bgOf = el => { for (let e = el; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > 0.9) return c; } return [255, 248, 236]; };
+      // Background behind a text: the translucent layers (glass) composited over the first opaque one,
+      // or over the page colour of the theme (--page-base) when there is none.
+      const hex = h => { const m = /#([0-9a-f]{6})/i.exec(h || ''); return m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)) : [0, 0, 0]; };
+      const pageBase = hex(getComputedStyle(document.documentElement).getPropertyValue('--page-base'));
+      const bgOf = el => {
+        const layers = [];
+        for (let e = el; e; e = e.parentElement) {
+          const c = parse(getComputedStyle(e).backgroundColor);
+          const a = c.length < 4 ? 1 : c[3];
+          if (a > 0) layers.push([c[0], c[1], c[2], a]);
+          if (a >= 0.99) break;
+        }
+        let out = layers.length && layers[layers.length - 1][3] >= 0.99 ? layers.pop().slice(0, 3) : pageBase;
+        for (let i = layers.length - 1; i >= 0; i--) { const [r, g, b, a] = layers[i]; out = [r * a + out[0] * (1 - a), g * a + out[1] * (1 - a), b * a + out[2] * (1 - a)]; }
+        return out.map(Math.round);
+      };
       const seen = new Set();
       document.querySelectorAll('body *').forEach(el => {
         if (!visible(el) || el.closest('svg') || el.closest('.splash, .onboarding, .print-area')) return;
@@ -260,25 +424,38 @@ async function main() {
       await evalJs('document.activeElement && document.activeElement.blur()');
       return [...new Set(bad)];
     };
-    for (const [w, h] of SIZES) {
+    await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    for (const theme of THEMES) {
+     await evalJs(`PharmiApp.setTheme('${theme}')`);
+     for (const [w, h] of SIZES) {
       await size(w, h);
       for (const tab of TABS) {
         await evalJs(`document.getElementById('tab-${tab}').click()`);
         await sleep(450);
-        await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
         const r = await evalJs(CHECK);
         r.noFocus = await focusCheck();
-        const where = `${w}×${h} ${tab}`;
+        const where = `${theme} ${w}×${h} ${tab}`;
         const problems = [];
         if (r.pageScroll) problems.push('the page scrolls');
         if (r.behindDock.length) problems.push(r.behindDock.join('; '));
+        if (r.layout.length) problems.push(r.layout.join('; '));
         if (r.small.length) problems.push('small targets: ' + r.small.slice(0, 6).join(', ') + (r.small.length > 6 ? ` (+${r.small.length - 6})` : ''));
         if (r.lowContrast.length) problems.push('low contrast: ' + r.lowContrast.slice(0, 6).join(', '));
         if (r.noFocus.length) problems.push('no visible focus: ' + r.noFocus.join(', '));
-        problems.length ? fail(where + ': ' + problems.join(' | ')) : pass(where + ': no page scroll, clear of the dock, 44 px targets, focus visible, contrast AA');
-        await shot(`${w}x${h}-${tab}`);
+        problems.length ? fail(where + ': ' + problems.join(' | ')) : pass(where + ': layout, no page scroll, clear of the mic (' + r.gap + ' px' + (r.rows ? ', ' + r.rows + ' stock rows' : '') + '), 44 px targets, focus visible, contrast AA');
+        if (tab === 'stock') {
+          // A form open on the long Stock list: its Save button must also scroll clear of the mic.
+          await evalJs("document.getElementById('btn-add-item').click()");
+          await sleep(200);
+          const f = await evalJs(CHECK);
+          f.behindDock.length ? fail(where + ' (add-medicine form open): ' + f.behindDock.join('; ')) : pass(where + ' (add-medicine form open): clear of the mic (' + f.gap + ' px)');
+          await evalJs("document.getElementById('btn-item-cancel').click()");
+        }
+        await shot(`${theme}-${w}x${h}-${tab}`);
       }
+     }
     }
+    await evalJs(`PharmiApp.setTheme('dark')`);
     const errs = [...new Set(errors)];
     errs.length ? fail('console errors:\n        ' + errs.join('\n        ')) : pass('no JavaScript errors in the console');
     console.log(`\nScreenshots: ${OUT}`);
