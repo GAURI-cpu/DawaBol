@@ -101,6 +101,19 @@ Then open **http://localhost:3000** in **Chrome or Edge** and allow the micropho
 
 `.env` is optional: `PORT`, `DEMO_SHOP` (default `true`), and `GEMINI_API_KEY` reserved for experimental AI parsing — the app works fully without it. Data lives in `DB_DIR` (default `./data`; Docker: the `pharmi-data` volume).
 
+## Using with Wispr Flow (recommended)
+
+[Wispr Flow](https://wisprflow.ai) is a dictation app that types what you say into whichever text box has the cursor. It recognises fast, mixed Hindi–English counter speech very well, so it is the most accurate way to talk to Pharmi.
+
+1. Install Wispr Flow on the counter computer or phone and sign in to it.
+2. In Pharmi, click the **Type or dictate** box under the mic (or press **/**). On a desktop it is always shown; on a phone tap the ⌨ button.
+3. Hold the Wispr Flow key, say the order — for example *"Dolo 650 do patte, Pan-D ek strip"* — and release.
+4. Pharmi adds it by itself about a second after the text appears (no need to press Enter). Typing by hand works as before: press Enter.
+
+Dictated text goes through exactly the same steps as the mic: brands read by sound, the shop's own stock first, "Kaun sa?" when unsure, expiry warnings and the spoken reply.
+
+Wispr Flow is optional. Pharmi does not need it or any API key: the built-in mic keeps working with no install.
+
 ## Shop accounts
 
 Every shop signs in to its own data. After the splash, Pharmi asks you to sign in (once per device with **Keep me signed in**).

@@ -117,15 +117,20 @@ export function readSegment(tokens) {
     }
   });
 
+  // "Pan-D strip", "Ascoril bottle": a pack unit said with no number is one of it.
+  const onePack = qty === null && unit === 'pack' && name.length > 0;
   const seg = {
     spokenName: name.join(' '),
     strength,
     qty: qty === null ? 1 : qty,
     unit: unit || 'pack',
-    qtyMissing: qty === null,
+    qtyMissing: qty === null && !onePack,
     raw: all.join(' ')
   };
   if (unitWord) seg.unitWord = unitWord;
+  // "Keroxine injection", "Ascoril syrup": the kind of medicine said with the name.
+  const formWord = name.find(w => FORM_WORDS.has(w));
+  if (formWord) seg.formWord = formWord;
   if (found) { seg.company = found.company.name; seg.maker = found.company.maker; }
   return seg;
 }
@@ -412,17 +417,46 @@ export function detectCommand(text) {
 export const MATCH_MIN = 0.62;
 export const SURE_MATCH = 0.8;
 export const rankOf = c => (c.learned ? 10 : 0) + c.score + (c.prior || 0);
+// Options on a "Kaun sa?" card: the best medicine the shop has (inStock, from /api/match) always first, then the
+// others the shop has, then the rest; at most 3. The shop's medicine is put in if it was left out but matched.
+export function stockFirst(options, list) {
+  const items = options.slice();
+  const held = (list || []).filter(c => c.inStock && c.score >= MATCH_MIN - 0.02).sort((a, b) => rankOf(b) - rankOf(a))[0];
+  if (held && !items.some(it => it.id === held.item.id)) items.unshift(held.item);
+  const has = new Set((list || []).filter(c => c.inStock).map(c => c.item.id));
+  const sorted = items.filter(it => has.has(it.id)).concat(items.filter(it => !has.has(it.id)));
+  if (held) { const k = sorted.findIndex(it => it.id === held.item.id); if (k > 0) sorted.unshift(sorted.splice(k, 1)[0]); }
+  return sorted.slice(0, 3);
+}
+
 export function decide(candidates, segment) {
   const list = (Array.isArray(candidates) ? candidates : (candidates && candidates.results) || [])
     .slice().sort((a, b) => rankOf(b) - rankOf(a));
   if (!list.length) return { status: 'notfound', options: [] };
+  const d = decideRanked(list, segment);
+  if (d.options && d.status !== 'ok') d.options = stockFirst(d.options, list);
+  return d;
+}
 
+// Stage 1 (the shop's own medicines, `local` on /api/match results): one that sounds at least this close is
+// the answer ("kerosene" -> the shop's Crocin), unless the catalogue has one that sounds clearly more like it.
+export const LOCAL_MIN = 0.55;
+const LOCAL_GAP = 0.12;
+const baseOf = c => (c.base === undefined ? c.score : c.base);
+
+function decideRanked(list, segment) {
   if (list[0].learned) return { status: 'ok', item: list[0].item };
-  // "teen goli" / "do patte" means tablets or capsules, "ek bottle" a syrup: an injection is never what was
-  // asked for when a medicine of the right kind matches as well.
+  // The unit said decides the kind: "strip / goli" -> tablets or capsules, "bottle / syrup" -> liquids,
+  // "injection / vial" -> injections. A medicine of another kind is never offered.
   const fits = formFits(segment);
-  let good = list.filter(c => c.score >= MATCH_MIN);
-  if (fits && good.some(c => fits(c.item))) good = good.filter(c => fits(c.item));
+  const fitsOk = c => !fits || fits(c.item);
+  list = list.filter(fitsOk);
+  if (!list.length) return { status: 'notfound', options: [] };
+
+  const local = decideLocal(list, segment);
+  if (local) return local;
+
+  const good = list.filter(c => c.score >= MATCH_MIN);
   if (!good.length) return { status: 'notfound', options: list.slice(0, 3).map(c => c.item) };
 
   const best = good[0];
@@ -453,21 +487,61 @@ export function decide(candidates, segment) {
     ((c.prior || 0) > 0 && (c.prior || 0) >= (best.prior || 0) && !segment?.strength && sameFirstWord(c.item, best.item))));
   if (rival) return { status: 'choose', unsure: true,
     options: [best, rival].concat(good.filter(c => c !== best && c !== rival)).slice(0, 3).map(c => c.item) };
+  // The shop's medicine won only on what it sells while another one sounds EXACTLY like what was said
+  // ("pandi" is the real Pandi 40mg; the shop stocks Pan-D): ask, with the shop's one first.
+  const baseOf = c => (c.base === undefined ? c.score : c.base);
+  const exact = good.find(c => c !== best && baseOf(c) >= 0.99 && baseOf(best) < 0.99 && !c.inStock);
+  if (exact && sure(best)) return { status: 'choose', unsure: true,
+    options: [best, exact].concat(good.filter(c => c !== best && c !== exact)).slice(0, 3).map(c => c.item) };
   return sure(best) ? { status: 'ok', item: best.item } : unsure(best);
+}
+
+// Stage 1: the shop's own medicines decide when one sounds close enough and nothing in the catalogue sounds
+// clearly more like what was said. null -> use the usual rules over everything.
+function decideLocal(list, segment) {
+  const locals = list.filter(c => c.local && baseOf(c) >= LOCAL_MIN).sort((a, b) => rankOf(b) - rankOf(a));
+  if (!locals.length) return null;
+  const top = locals[0];
+  const second = locals[1];
+  // Strength and variant letters as said, and more than the start of a short name ("dol" for Dolo is a guess).
+  const clean = top.score >= baseOf(top) - 0.01 && !(top.prefix && baseOf(top) < 0.8);
+  const clear = !second || top.score - second.score >= LOCAL_GAP;
+  const rival = list.find(c => !c.local && c.score >= MATCH_MIN &&
+    (baseOf(c) > baseOf(top) + 0.05 || (!clean && c.score >= baseOf(c) - 0.01 && baseOf(c) >= baseOf(top) - 0.05)));
+  if (rival) return null;
+  if (clean && clear) return { status: 'ok', item: top.item };
+  const options = locals.slice(0, 3).map(c => c.item);
+  return clean ? { status: 'choose', options } : { status: 'choose', unsure: true, options };
 }
 
 // The unit said tells the kind of medicine: strips / tablets -> tablet or capsule, bottle -> a liquid, tube -> a cream.
 const ORAL_UNITS = new Set(['patta', 'patte', 'patti', 'pattey', 'pata', 'strip', 'strips', 'tablet', 'tablets', 'tab', 'tabs', 'goli', 'goliyan', 'capsule', 'capsules']);
-const LIQUID_UNITS = new Set(['bottle', 'bottles', 'botal']);
+const LIQUID_UNITS = new Set(['bottle', 'bottles', 'botal', 'syrup', 'syrups', 'sirap', 'sirup']);
 const TUBE_UNITS = new Set(['tube', 'tubes']);
+const INJECTION_UNITS = new Set(['injection', 'injections', 'inj', 'injekshan', 'vial', 'vials', 'ampoule', 'ampoules']);
+// An item's kind: its form, or (form unknown / "other") what its pack says ("strip" -> oral).
+function kindOf(it) {
+  const f = String(it.form || '').toLowerCase();
+  if (f === 'tablet' || f === 'capsule') return 'oral';
+  if (/syrup|suspension|drops|solution|liquid/.test(f)) return 'liquid';
+  if (/cream|gel|ointment|lotion/.test(f)) return 'topical';
+  if (/injection|vial|infusion/.test(f)) return 'injection';
+  const p = String(it.pack || '').toLowerCase();
+  if (/strip|blister|tablet|capsule/.test(p)) return 'oral';
+  if (/bottle|syrup/.test(p)) return 'liquid';
+  if (/tube/.test(p)) return 'topical';
+  if (/vial|ampoule|injection/.test(p)) return 'injection';
+  return '';
+}
+// Kind words said as part of the name ("Ascoril syrup", "Keroxine injection").
+const FORM_WORDS = new Set(['syrup', 'syrups', 'sirap', 'sirup', 'injection', 'injections', 'inj', 'injekshan', 'vial', 'vials',
+  'ampoule', 'ampoules', 'tablet', 'tablets', 'capsule', 'capsules', 'cream', 'gel', 'ointment']);
 function formFits(segment) {
-  const u = segment && segment.unitWord;
-  if (!u) return null;
-  const form = it => String(it.form || '').toLowerCase();
-  if (ORAL_UNITS.has(u)) return it => !form(it) || form(it) === 'tablet' || form(it) === 'capsule';
-  if (LIQUID_UNITS.has(u)) return it => !form(it) || /syrup|suspension|drops|solution|liquid/.test(form(it));
-  if (TUBE_UNITS.has(u)) return it => !form(it) || /cream|gel|ointment|lotion/.test(form(it));
-  return null;
+  const kindWant = w => (ORAL_UNITS.has(w) || /^(tablet|tablets|capsule|capsules)$/.test(w) ? 'oral' : LIQUID_UNITS.has(w) ? 'liquid'
+    : TUBE_UNITS.has(w) || /^(cream|gel|ointment)$/.test(w) ? 'topical' : INJECTION_UNITS.has(w) ? 'injection' : '');
+  const want = (segment && segment.formWord && kindWant(segment.formWord)) || (segment && segment.unitWord && kindWant(segment.unitWord)) || '';
+  if (!want) return null;
+  return it => { const k = kindOf(it); return !k || k === want; };
 }
 const firstWord = it => normalize(String(it.brand || it.name || '')).split(' ')[0];
 const sameFirstWord = (a, b) => firstWord(a) === firstWord(b);
@@ -482,12 +556,29 @@ export function decideSpoken(candidates, segment, heardCandidates) {
   if (!spot || spot.alias || spot.score >= 1 || d.status !== 'ok') return d;
   const list = Array.isArray(candidates) ? candidates : [];
   if (list[0] && list[0].learned) return d;
-  if (spot.tier === 0 && spot.score >= 0.85) return d;
-  const others = list.concat(heardCandidates || []).filter(c => c.score >= MATCH_MIN && c.item.id !== d.item.id)
+  // A real brand that sounds exactly like the heard words ("pandi" = Pandi 40mg) makes the spot a guess,
+  // even for a medicine the shop stocks.
+  const heardExact = (heardCandidates || []).some(c => c.item.id !== d.item.id && !c.inStock &&
+    (c.base === undefined ? c.score : c.base) >= 0.99);
+  if (spot.tier === 0 && spot.score >= 0.85 && !heardExact) return d;
+  const all = list.concat(heardCandidates || []);
+  const others = all.filter(c => c.score >= MATCH_MIN && c.item.id !== d.item.id)
     .sort((a, b) => rankOf(b) - rankOf(a)).map(c => c.item);
   const options = [d.item];
-  for (const it of others) if (options.length < 3 && !options.some(o => o.id === it.id)) options.push(it);
-  return { status: 'choose', unsure: true, options };
+  for (const it of others) if (!options.some(o => o.id === it.id)) options.push(it);
+  return { status: 'choose', unsure: true, options: stockFirst(options, all) };
+}
+
+// Is everything the shop has of this item past its expiry? ("2026-01" is good until the end of January 2026.)
+// An item with batches is expired only when no batch with packs left is still good. now: a Date.
+export function expiredStock(item, now) {
+  if (!item) return false;
+  const today = now instanceof Date ? now : new Date();
+  const ym = today.getFullYear() * 12 + today.getMonth();
+  const past = exp => { const m = /^(\d{4})-(\d{1,2})/.exec(String(exp || '')); return !!m && (+m[1]) * 12 + (+m[2] - 1) < ym; };
+  const batches = Array.isArray(item.batches) ? item.batches.filter(b => Number(b.qty) > 0) : [];
+  if (batches.length) return batches.every(b => past(b.expiry));
+  return past(item.expiry);
 }
 
 // How sure one spoken medicine's match is, 0..1 (used to compare readings of the same speech).

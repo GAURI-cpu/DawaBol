@@ -50,6 +50,48 @@ const LETTER_PAIRS = { 'el si': 'lc', 'el c': 'lc', 'l c': 'lc', 'si vi': 'cv', 
 
 const isLetterToken = w => w in VARIANT_LETTERS && w.length <= 4;
 
+// How speech writes a variant letter said after a brand word ("Pan-D" -> "pan die" / "pan dee" / "pan the").
+// Used only when brand + letters is a brand the shop knows, so "the" or "de" elsewhere stay as they are.
+const LETTER_ALIKES = {
+  d: ['d', 'die', 'dee', 'di', 'de', 'the', 'dy', 'dhi', 'thee', 'dii'], h: ['h', 'aitch', 'aich', 'ech', 'edge'],
+  m: ['m', 'em', 'am'], p: ['p', 'pee', 'pi'], l: ['l', 'el', 'ell'], c: ['c', 'see', 'si', 'sea', 'she'], v: ['v', 'vee', 'vi', 'we', 'wee'],
+  s: ['s', 'es', 'ess'], r: ['r', 'ar', 'are'], x: ['x', 'ex', 'eks'], t: ['t', 'tee', 'ti'], z: ['z', 'zed', 'jed']
+};
+const LETTER_OF = new Map();
+for (const [letter, forms] of Object.entries(LETTER_ALIKES)) forms.forEach(f => { if (!LETTER_OF.has(f)) LETTER_OF.set(f, letter); });
+// Letter names glued into one word: "elsee" -> "lc", "seevee" -> "cv".
+const GLUED_LETTERS = { elsee: 'lc', elsi: 'lc', elc: 'lc', seevee: 'cv', sivi: 'cv', sivee: 'cv', civi: 'cv', emar: 'mr', esar: 'sr',
+  exel: 'xl', eles: 'ls', diesar: 'dsr', deesar: 'dsr', espee: 'sp', espi: 'sp' };
+
+// After a name word, letter sound-alikes become the letters when brand + letters is a known brand:
+// "pan die" -> "pan d", "montair el see" -> "montair lc", "moxikind see vee" -> "moxikind cv", "telma aitch" -> "telma h".
+function lettersAfterNames(words, lex) {
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    const prev = out[out.length - 1];
+    if (prev && /^[a-z]{2,}$/.test(prev) && !(prev in NUMBER_WORDS) && !(prev in UNIT_WORDS)) {
+      let done = false;
+      for (const n of [3, 2, 1]) {
+        const span = words.slice(i, i + n);
+        if (span.length < n) continue;
+        const letters = n === 1 && GLUED_LETTERS[span[0]] ? GLUED_LETTERS[span[0]]
+          : span.every(w => LETTER_OF.has(w)) ? span.map(w => LETTER_OF.get(w)).join('') : null;
+        if (!letters || (n === 1 && span[0] === letters)) continue;
+        const found = lookup(lex, spotKey(prev + letters));
+        if (found && found.score >= 0.9 && found.entry.say && found.entry.say.endsWith(' ' + letters)) {
+          out.push(letters);
+          i += n - 1;
+          done = true;
+          break;
+        }
+      }
+      if (done) continue;
+    }
+    out.push(words[i]);
+  }
+  return out;
+}
+
 /* ---------------------------------------------------------------- *
  * Lexicon
  * ---------------------------------------------------------------- */
@@ -194,7 +236,7 @@ function coverRun(words, lex) {
 // when nothing in it sounds like a known brand (the readings as heard are then all there is).
 export function spotReading(text, lex) {
   if (!lex || !lex.size) return null;
-  const words = cleanWords(text);
+  const words = lettersAfterNames(cleanWords(text), lex);
   if (!words.length) return null;
 
   // 1) Tokens with their kinds; runs of name words become brand spans / unknown words / variant letters.

@@ -125,7 +125,14 @@ export async function chooseReading(alternatives, opts) {
     const confidence = alt.confidence > 0 ? alt.confidence : Math.max(0.5, 0.9 - 0.1 * k);
     const push = (text, kind, variant, spots) => {
       const key = normalize(text);
-      if (!text.trim() || seen.has(key)) return;
+      if (!text.trim()) return;
+      if (seen.has(key)) {
+        // The same words found another way ("pandi" re-split to "pan d"): keep what the spotter knows about them,
+        // so a brand heard only roughly is still asked about.
+        const same = spots && spots.length ? candidates.find(c => normalize(c.text) === key) : null;
+        if (same && !same.spots.length) same.spots = spots;
+        return;
+      }
       seen.add(key);
       candidates.push({ text: text.trim(), confidence, alt: k, kind, variant, spots: spots || [], segments: parseOrder(text), score: 0 });
     };
@@ -159,7 +166,10 @@ export async function chooseReading(alternatives, opts) {
     const list = resultsFor(seg).slice().sort((x, y) => rankOf(y) - rankOf(x));
     return a + (list[0] && list[0].prior || 0);
   }, 0);
-  const settled = new Map(candidates.filter(c => !c.variant && allSure(c.segments, resultsFor)).map(c => [c.alt, priorSum(c)]));
+  // (A loose match among the shop's own medicines — "dolodo" ~ Dolo — does not settle it: a re-split may be exact.)
+  const exactAll = c => c.segments.every(seg => seg.needName || !seg.spokenName ||
+    resultsFor(seg).some(r => r.learned || (r.base === undefined ? r.score : r.base) >= 0.99));
+  const settled = new Map(candidates.filter(c => !c.variant && allSure(c.segments, resultsFor) && exactAll(c)).map(c => [c.alt, priorSum(c)]));
   const usable = candidates.filter(c => !c.variant || !settled.has(c.alt) || priorSum(c) > settled.get(c.alt) + 1e-9);
   for (const c of usable) c.score = scoreReading(c.segments, resultsFor) * c.confidence - PENALTY[c.kind];
   let best = usable[0];

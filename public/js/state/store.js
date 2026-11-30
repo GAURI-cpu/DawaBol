@@ -26,6 +26,7 @@ export const state = {
   info: null,                // answer panel for shop questions: { title, rows: [text] }
   warnings: [],              // double-dose warnings from /api/check
   spokenWarnings: new Set(), // ingredients already warned about out loud (once per bill)
+  expiryNotes: [],           // items just added whose stock has expired: warned about in the next reply
   lastCheckKey: '',          // ids last sent to /api/check
   step: 'bill',              // "bill" (lines + total + Next) or "checkout" (payment, customer, tax, Save)
   view: 'counter',           // the open tab: counter | stock | alerts | today

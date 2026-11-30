@@ -103,6 +103,9 @@ a { color: var(--primary); }
 .type-row input { flex: 1; min-width: 0; min-height: var(--tap); padding: 0 var(--sp-4); border: 1px solid var(--border-input); border-radius: var(--r-md);
   background: var(--surface-solid); color: var(--ink); }
 .type-row input::placeholder { color: var(--ink-soft); }
+.type-row { flex-wrap: wrap; }
+.type-row[hidden] { display: none; }
+.type-hint { flex-basis: 100%; margin: 0; font-size: var(--fs-xs); color: var(--ink-soft); text-align: center; }
 .caption { max-width: min(100%, 380px); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--border);
   background: var(--surface-solid); box-shadow: var(--shadow-1); text-align: center; line-height: 1.3;
   opacity: 0; transform: translateY(4px); transition: opacity var(--dur-base) var(--ease), transform var(--dur-base) var(--ease); }

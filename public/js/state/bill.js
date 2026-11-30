@@ -61,6 +61,8 @@ export function addLine(item, qty, unit) {
 // existing line as it is) and ask "kitne patte?".  `first` puts that question at the front.
 export function addFromSegment(item, segment, first) {
   const unit = segment.unit || 'pack';
+  // Expired stock is still added (the chemist decides), but the reply warns: "Crocin 500 expired hai — dusra batch dekhiye."
+  if (P.expiredStock(item, new Date()) && !state.expiryNotes.some(x => x.id === item.id)) state.expiryNotes.push(item);
   if (!segment.qtyMissing) {
     const added = addLine(item, segment.qty, unit);
     if (segment.dosage) added.dosage = segment.dosage;

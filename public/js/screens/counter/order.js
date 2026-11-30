@@ -63,7 +63,9 @@ export async function applyMatch(segment, candidates, saltNames) {
     addFromSegment(d.item, segment, false);
   } else if (d.status === 'choose') {
     // unsure: the best guess first, added only on "haan" or a tap ("Dolo 650 — yahi?").
-    state.questions.push({ id: ui.nextQuestionId++, saleId: state.saleId, type: 'choose', segment, options: d.options, unsure: !!d.unsure });
+    // inStockIds: the options this shop has, marked "in stock" on the card (they come first).
+    const inStockIds = (candidates || []).concat(heardCandidates || []).filter(c => c.inStock).map(c => c.item.id);
+    state.questions.push({ id: ui.nextQuestionId++, saleId: state.saleId, type: 'choose', segment, options: d.options, unsure: !!d.unsure, inStockIds });
   } else {
     showToast(t('notFound', { name: segment.spokenName }), 'warn');
     if (d.options && d.options.length) {
@@ -76,6 +78,9 @@ export async function applyMatch(segment, candidates, saltNames) {
 export async function addSegments(segments) {
   state.focus = 'bill';
   state.step = 'bill';          // new medicines: show them on the Bill step
+  // A new order: the "Kaun sa?" / "yahi?" cards still open from an earlier utterance are dropped (nothing was
+  // added for them), so an old "Dozpanta Injection — yahi?" never lingers under the new medicines.
+  state.questions = state.questions.filter(q => !((q.type === 'choose' || q.type === 'notfound') && !q.target));
   const spots = takeSpots();
   for (const sg of segments) { const sp = P.spotFor(sg, spots); if (sp) sg.spot = sp; }
   const [results, saltNames] = await Promise.all([
@@ -283,6 +288,11 @@ export async function runCommand(cmd) {
 export async function finishReply(lead) {
   await refreshInsights();
   render();
+  // "Crocin 500 expired hai — dusra batch dekhiye": said first, on every reply path, and shown as a toast.
+  const expiry = (state.expiryNotes || []).map(item => t('expiredAdded', { name: shortName(item) }));
+  state.expiryNotes = [];
+  expiry.forEach(msg => showToast(msg, 'warn'));
+  const expiryParts = expiry.map(text => ({ text }));
   let text = '';
   if (state.questions.length) text = spokenPrompt(state.questions[0]);
   else if (state.stockIn.length && (state.focus === 'stockin' || !state.lines.length)) text = stockInPrompt();
@@ -293,7 +303,7 @@ export async function finishReply(lead) {
   // The counter says only the total ("do sau sadsath"); questions are still asked.
   if (counterActive() && !state.questions.length) autoSave.questionsCleared();
   if (counterActive() && state.lines.length && !state.questions.length) {
-    say([counterTotalPart()]);
+    say(expiryParts.concat([counterTotalPart()]));
     autoSave.totalShown();
     return;
   }
@@ -302,6 +312,6 @@ export async function finishReply(lead) {
   fresh.forEach(w => state.spokenWarnings.add(w.ingredient));
   // lead: text or parts (a doctor's name is sensitive); double-dose warnings are sensitive.
   const leadParts = Array.isArray(lead) ? lead : (typeof lead === 'string' && lead ? [{ text: lead }] : []);
-  const parts = leadParts.concat(text ? [{ text }] : [], fresh.map(w => secret(warningText(w))));
+  const parts = expiryParts.concat(leadParts, text ? [{ text }] : [], fresh.map(w => secret(warningText(w))));
   say(parts, !parts.length);
 }

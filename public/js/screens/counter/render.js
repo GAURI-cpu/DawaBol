@@ -254,7 +254,7 @@ export function renderQuestions() {
           ? [packLabel(item), money(item.price),
              item.stock > 0 ? `${formatQty(item.stock)} ${t('inStock')}` : t('outOfStock'),
              item === cheapestOf(q.options) ? t('cheapestTag') : '']
-          : [item.strength, packLabel(item), money(item.price)]).filter(Boolean).join(' · ');
+          : [(q.inStockIds || []).includes(item.id) ? t('inStock') : '', item.strength, packLabel(item), money(item.price)]).filter(Boolean).join(' · ');
         b.appendChild(el('span', 'choice-meta', details));
         opts.appendChild(b);
       });

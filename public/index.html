@@ -314,11 +314,6 @@
     <!-- ============ Mic dock: the same on every tab (caption, ?, mic, keyboard), then the 4 tabs ============ -->
     <div id="app-dock" class="app-dock">
       <div class="mic-dock">
-        <form id="type-form" class="type-row" autocomplete="off" hidden>
-          <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type your order</label>
-          <input id="type-input" type="text" inputmode="text" enterkeyhint="send" placeholder="Or type: Dolo 650 do patta" data-i18n-placeholder="typePlaceholder">
-          <button type="submit" id="type-add" class="btn btn-primary"><span data-i18n="add">Add</span></button>
-        </form>
         <div id="caption" class="caption" aria-live="polite" hidden>
           <p id="heard" class="heard" data-i18n="heardEmpty">…</p>
           <p id="reply" class="reply"></p>
@@ -336,6 +331,13 @@
           </button>
         </div>
         <p id="mic-label" class="mic-label">Tap to speak</p>
+        <!-- "Type or dictate": typing, or a dictation tool such as Wispr Flow typing into it (voice/dictation.js) -->
+        <form id="type-form" class="type-row" autocomplete="off" hidden>
+          <label for="type-input" class="visually-hidden" data-i18n="typeLabel">Type or dictate your order</label>
+          <input id="type-input" type="text" inputmode="text" enterkeyhint="send" placeholder="Type or dictate: Dolo 650 do patte" data-i18n-placeholder="typePlaceholder" aria-describedby="type-hint" aria-keyshortcuts="/">
+          <button type="submit" id="type-add" class="btn btn-primary"><span data-i18n="add">Add</span></button>
+          <p id="type-hint" class="type-hint" data-i18n="typeHint">Tip: use Wispr Flow to dictate here for the best accuracy.</p>
+        </form>
       </div>
       <nav class="bottom-nav" aria-label="Main">
         <button type="button" id="tab-counter" data-view="counter" aria-current="page">

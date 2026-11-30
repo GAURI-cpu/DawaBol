@@ -37,9 +37,10 @@ const STOCKED = [ID.DOLO650, ID.PAND, ID.AZITHRAL500, ID.MONTAIRLC, ID.MOXIKINDC
   ID.TELMA40, ID.ALLEGRA120, ID.AUGMENTIN625, ID.ZERODOLSP, ID.PANTOPD, ID.ASCORILLS, ID.COMBIFLAM, ID.MEFTALSPAS, ID.ECOSPRIN75];
 
 const cat = sharedCatalogue();
-function useShop(stocked, aliases) {
+// noPurchases: the stock is the shop's own (an import, the demo shop) with no purchase bills on record.
+function useShop(stocked, aliases, noPurchases) {
   const db = { stock: cat.items.slice(), bills: [], aliases: Object.assign({}, aliases || {}), sheets: [], reorder: [], priceChanges: [],
-    purchases: stocked.length ? [{ purchaseNo: 1, lines: stocked.map(id => ({ id, qty: 20 })) }] : [] };
+    purchases: stocked.length && !noPurchases ? [{ purchaseNo: 1, lines: stocked.map(id => ({ id, qty: 20 })) }] : [] };
   Object.defineProperty(db, 'catalogue', { value: cat, enumerable: false, writable: true, configurable: true });
   store.db = db;
   matching.buildMatchIndex();
@@ -87,7 +88,10 @@ test('"Pan, D Extrap." (recognizer split Pan-D and glued "ek strip") -> Pan-D x1
 test('"Pan D, Extrap." -> Pan-D x1', () => expectLines('Pan D, Extrap.', [ID.PAND + 'x1']));
 test('"Pan-D ek strip" as said -> Pan-D x1', () => expectLines('Pan-D ek strip', [ID.PAND + 'x1']));
 test('"Pandey ek strip" -> Pan-D x1 (the shop stocks Pan-D)', () => expectLines('Pandey ek strip', [ID.PAND + 'x1']));
-test('"pandi ek strip" -> Pan-D x1', () => expectLines('pandi ek strip', [ID.PAND + 'x1']));
+test('"pandi ek strip" (Pandi 40mg is a real brand; the shop stocks Pan-D) -> asked, Pan-D first, nothing added', async () => {
+  const r = await order('pandi ek strip');
+  eq([r.lines.length, r.lines[0].ask[0], r.lines[0].qty], [1, ID.PAND, 1]);
+});
 test('"pan di ek strip" (letter name said apart) -> Pan-D x1', () => expectLines('pan di ek strip', [ID.PAND + 'x1']));
 test('"Pan D do strap" (strip misheard) -> Pan-D x2', () => expectLines('Pan D do strap', [ID.PAND + 'x2']));
 test('"x trip pan d" -> Pan-D x1', () => expectLines('x trip pan d', [ID.PAND + 'x1']));
@@ -139,11 +143,96 @@ test('alternatives: ["Pan, D Extrap." 0.8, "pan d ek strip" 0.6] -> Pan-D x1', (
 test('alternatives: wrong best alternative "Dolo 650 do patte pandey" vs "dolo 650 do patte pan d" -> Dolo 650 x2, Pan-D x1', () =>
   expectLines('', [ID.DOLO650 + 'x2', ID.PAND + 'x1'], [{ transcript: 'Dolo 650 do patte pandey', confidence: 0.7 }, { transcript: 'dolo 650 do patte pan d', confidence: 0.5 }]));
 
+/* ---------------- A shop whose stock has no purchase bills (imported / demo stock), Hinglish ---------------- */
+
+
+test('setup: stock held as the shop own items, no purchases on record', () => useShop(STOCKED, {}, true));
+test('real case: "Dolo 650 Ek Patta. Pan die strip." -> Dolo 650 x1, Pan-D x1', () =>
+  expectLines('Dolo 650 Ek Patta. Pan die strip.', [ID.DOLO650 + 'x1', ID.PAND + 'x1']));
+test('"Pan die strip" ("die" = the letter D; "strip" with no number = 1) -> Pan-D x1', async () => {
+  const r = await expectLines('Pan die strip', [ID.PAND + 'x1']);
+  eq(P.parseOrder(r.text)[0].qtyMissing, false, 'quantity is not asked');
+});
+test('"pan dee ek strip" -> Pan-D x1', () => expectLines('pan dee ek strip', [ID.PAND + 'x1']));
+test('"pan the do strip" -> Pan-D x2', () => expectLines('pan the do strip', [ID.PAND + 'x2']));
+test('"montair el see do patta" -> Montair-LC x2', () => expectLines('montair el see do patta', [ID.MONTAIRLC + 'x2']));
+test('"moxikind see vee ek strip" -> Moxikind-CV 625 x1', () => expectLines('moxikind see vee ek strip', [ID.MOXIKINDCV625 + 'x1']));
+test('"pandi ek strip" (shop stocks Pan-D, not Pandi) -> "Kaun sa?" with Pan-D first and marked in stock, max 3', async () => {
+  const r = await order('pandi ek strip');
+  const ask = r.lines[0].ask;
+  eq([ask[0], ask.length <= 3, r.lines[0].qty], [ID.PAND, true, 1]);
+  eq(matching.match('pan d', '').find(c => c.item.id === ID.PAND).inStock, true, 'in stock flag from /api/match');
+});
+test('heard reading only ("pandi"): match ranks the shop Pan-D above Pandi / Pandee, and decide asks with it first', () => {
+  const list = matching.match('pandi', '');
+  eq(list[0].item.id, ID.PAND, 'Pan-D first');
+  const d = P.decide(list, P.parseOrder('pandi ek strip')[0]);
+  eq([d.status, d.options[0].id], ['choose', ID.PAND]);
+});
+test('learning: pick Pan-D once for "pandi" -> next time added directly', async () => {
+  const r1 = await order('pandi ek strip');
+  store.db.aliases[P.phon(r1.lines[0].seg.spot.heard) + '|'] = ID.PAND;   // what learnAlias saves
+  await expectLines('pandi ek strip', [ID.PAND + 'x1']);
+});
+test('stockFirst: the best in-stock match is put first even when left out of the options', () => {
+  const pand = { id: ID.PAND }, a = { id: 'A' }, b = { id: 'B' }, c = { id: 'C' };
+  const list = [{ item: a, score: 1 }, { item: b, score: 1 }, { item: c, score: 0.95 }, { item: pand, score: 0.9, inStock: true }];
+  eq(P.stockFirst([a, b, c], list).map(x => x.id), [ID.PAND, 'A', 'B']);
+});
+
+/* ---------------- The demo shop: two-stage search (its own stock first), unit <-> form, expiry ---------------- */
+
+const shops = require('../src/services/shops');
+const NOV_2026 = new Date(2026, 10, 30);
+test('setup: the demo shop (stock from data/stock.demo.json, no purchases)', () => { store.db = shops.demoDb(); matching.buildMatchIndex(); });
+test('real case: "kerosene one strip" -> the shop Crocin 500 x1 (expired Jan 2026: added with a warning)', async () => {
+  const r = await order('kerosene one strip');
+  eq(r.lines.length, 1);
+  const item = matching.getItem(r.lines[0].id);
+  eq([item && item.brand, item && item.strength, r.lines[0].qty], ['Crocin', '500', 1]);
+  eq(P.expiredStock(item, NOV_2026), true, 'expired -> the reply warns "Crocin 500 expired hai"');
+});
+test('"Kerosene one strip" never offers an injection (Keroxine 750mg Injection)', async () => {
+  const r = await order('Kerosene one strip');
+  eq(JSON.stringify(r.lines).includes('M112454'), false);
+});
+test('demo: "pan die strip" -> Pan-D x1', () => expectLines('pan die strip', [ID.PAND + 'x1']));
+test('demo: "dollo 650 do patte" -> Dolo 650 x2', () => expectLines('dollo 650 do patte', [ID.DOLO650 + 'x2']));
+test('demo: "augment 625 ek strip" -> Augmentin 625 x1', () => expectLines('augment 625 ek strip', [ID.AUGMENTIN625 + 'x1']));
+test('demo: "keroxine injection" (injection said) -> the catalogue Keroxine injection may still match', async () => {
+  const r = await order('keroxine injection');
+  const l = r.lines[0];
+  eq(l.id === 'M112454' || (l.ask && l.ask[0] === 'M112454'), true, JSON.stringify(l).slice(0, 120));
+});
+test('demo: a catalogue name that sounds clearly closer still wins ("dolopar 650 ek strip" -> Dolopar 650, not Dolo)', () =>
+  expectLines('dolopar 650 ek strip', ['M055652x1']));
+test('demo: a strength the shop does not have is not swapped ("crocin 650 ek strip" never adds Crocin 500)', async () => {
+  const r = await order('crocin 650 ek strip');
+  const item = r.lines[0].id ? matching.getItem(r.lines[0].id) : null;
+  eq(!!item && item.strength === '500', false);
+});
+test('demo: "dol ek strip" (only the start of Dolo) is confirmed, not added', async () => {
+  const r = await order('dol ek strip');
+  eq(!!r.lines[0].ask, true);
+});
+test('expiredStock: month-end rule, and batches (one good batch left = not expired)', () => {
+  eq(P.expiredStock({ expiry: '2026-11' }, NOV_2026), false, 'good until the end of the month');
+  eq(P.expiredStock({ expiry: '2026-10' }, NOV_2026), true);
+  eq(P.expiredStock({ expiry: '2026-01', batches: [{ expiry: '2026-01', qty: 3 }, { expiry: '2027-05', qty: 2 }] }, NOV_2026), false);
+  eq(P.expiredStock({ expiry: '', batches: [] }, NOV_2026), false, 'unknown expiry is not expired');
+});
+
 /* ---------------- Safety ---------------- */
 
 test('safety: "D Extrap" alone is a quantity with no medicine ("Kaunsi dawai?"), never Dextra', () =>
   expectLines('D Extrap', ['name?x1']));
-test('safety: "crocin do" (no strength) is asked, never Crocin 1000mg silently', async () => {
+test('demo: "crocin do patte" -> the shop Crocin 500 (stock first), not the catalogue Crocin 1000mg', async () => {
+  const r = await order('crocin do patte');
+  const item = r.lines[0].id && matching.getItem(r.lines[0].id);
+  eq([item && item.strength, r.lines[0].qty], ['500', 2]);
+});
+test('safety: "crocin do" in a shop with only Crocin Advance is asked, never Crocin 1000mg silently', async () => {
+  useShop(STOCKED);
   const r = await order('crocin do');
   eq(!!r.lines[0].ask, true, 'asked');
 });
