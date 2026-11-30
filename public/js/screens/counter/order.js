@@ -7,7 +7,7 @@ import { confirmBill } from './checkout.js';
 import { resetBill } from './flow.js';
 import { printBill } from './invoice.js';
 import { promptFor } from './questions.js';
-import { autoSave, counterActive, counterTotalPart } from './quick.js';
+import { autoSave, counterActive, counterAmount, counterTotalPart } from './quick.js';
 import { render } from './render.js';
 import { withUndo } from './undo.js';
 import { confirmNewItem } from '../stock/newitem.js';
@@ -20,6 +20,8 @@ import { displayName, money, round2, shortName } from '../../ui/format.js';
 import { confirmCtl } from '../../voice/commands.js';
 import { say, secret } from '../../voice/reply.js';
 import { takeSpots } from '../../voice/reading.js';
+import { addedSentence, replyPart } from '../../voice/replyText.js';
+import { getLang } from '../../i18n/index.js';
 
 /* ================================================================ *
  * Matching spoken medicines
@@ -293,9 +295,18 @@ export async function finishReply(lead) {
   state.expiryNotes = [];
   expiry.forEach(msg => showToast(msg, 'warn'));
   const expiryParts = expiry.map(text => ({ text }));
-  let text = '';
+  // What was added since the last reply, merged per medicine: said once, in one sentence.
+  const added = [];
+  for (const a of state.justAdded || []) {
+    const same = added.find(x => x.item.id === a.item.id && x.unit === a.unit);
+    if (same) same.qty += a.qty; else added.push(Object.assign({}, a));
+  }
+  state.justAdded = [];
+  const lang = getLang();
+  let text = '', addedPart = null;
   if (state.questions.length) text = spokenPrompt(state.questions[0]);
   else if (state.stockIn.length && (state.focus === 'stockin' || !state.lines.length)) text = stockInPrompt();
+  else if (state.lines.length && added.length) addedPart = replyPart(l => addedSentence(added, billTotal(), l), lang);
   else if (state.lines.length) {
     const n = state.lines.length;
     text = t(n === 1 ? 'summaryOne' : 'summary', { n, total: money(billTotal()) });
@@ -303,7 +314,8 @@ export async function finishReply(lead) {
   // The counter says only the total ("do sau sadsath"); questions are still asked.
   if (counterActive() && !state.questions.length) autoSave.questionsCleared();
   if (counterActive() && state.lines.length && !state.questions.length) {
-    say(expiryParts.concat([counterTotalPart()]));
+    // "डोलो 650, 2 पत्ते जोड़ दिए, कुल ₹66।" — or only the total when nothing new was added.
+    say(expiryParts.concat(added.length ? [replyPart(l => addedSentence(added, counterAmount(), l), lang)] : [counterTotalPart()]));
     autoSave.totalShown();
     return;
   }
@@ -312,6 +324,6 @@ export async function finishReply(lead) {
   fresh.forEach(w => state.spokenWarnings.add(w.ingredient));
   // lead: text or parts (a doctor's name is sensitive); double-dose warnings are sensitive.
   const leadParts = Array.isArray(lead) ? lead : (typeof lead === 'string' && lead ? [{ text: lead }] : []);
-  const parts = expiryParts.concat(leadParts, text ? [{ text }] : [], fresh.map(w => secret(warningText(w))));
+  const parts = expiryParts.concat(leadParts, addedPart ? [addedPart] : text ? [{ text }] : [], fresh.map(w => secret(warningText(w))));
   say(parts, !parts.length);
 }

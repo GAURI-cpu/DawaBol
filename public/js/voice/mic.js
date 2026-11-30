@@ -60,15 +60,14 @@ export const micCtl = SpeechRec ? Mic.createMic({
     else { voiceOut.beep('stop'); showCaption(); }
   },
   onText: (text, alts) => (ui.micTest ? ui.micTest.final(text) : handleText(text, alts)),
+  // One short line for a real problem; nothing heard / aborted just stops quietly.
   onError: code => {
-    const msg = errorMessage(code);
-    debugLog('shown error', code + ' -> ' + msg);
-    if (code === 'not-allowed' || code === 'service-not-allowed') $('mic-blocked').hidden = false;
-    showToast(msg, code === 'no-speech' || code === 'aborted' ? 'warn' : 'error');
-    say(msg);
+    debugLog('error shown', code);
+    if (code === 'no-speech' || code === 'aborted') { showCaption(); return; }
+    showToast(errorMessage(code), 'error');
   },
-  // The browser's mic failed twice in a row: from now on the mic opens the keyboard's dictation.
-  onUnavailable: reason => { voicePath = 'keyboard'; debugLog('path', 'keyboard (built-in mic failed twice: ' + reason + ')'); showToast(t('kbdMicHint'), 'info'); }
+  // Failures are only logged: on Android the built-in mic stays the path (the next tap starts a new recognizer).
+  onUnavailable: reason => debugLog('failures', 'twice in a row (' + reason + ')')
 }) : null;
 
 // The mic tapped where the browser cannot listen: the box + phone keyboard, and how to speak into it.
@@ -151,6 +150,9 @@ export function setupMic() {
   };
   document.addEventListener('keydown', handleKey('down'));
   document.addEventListener('keyup', handleKey('up'));
+
+  // A tab tapped: release the mic (abort, handlers removed); the next tap on the mic starts a new recognizer.
+  document.addEventListener('pharmi:tab', () => { if (micCtl.isOn()) micCtl.reset('tab'); });
 
   // Privacy: stop when the app goes to the background, a dialog opens or the window loses focus.
   document.addEventListener('visibilitychange', () => { if (document.hidden) micCtl.stop('hidden'); });

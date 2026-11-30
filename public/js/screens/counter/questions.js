@@ -2,7 +2,8 @@
  * screens/counter/questions.js — questions while billing ("Azithral 250 or 500?", "how many?"): asking, answering by voice or tap, learning aliases.
  */
 import * as P from '../../parser/index.js';
-import { t } from '../../i18n/index.js';
+import { getLang, t } from '../../i18n/index.js';
+import { chooseSentence, confirmSentence } from '../../voice/replyText.js';
 import { answerBatch, checkReply, resolveCheckRow, skipQuestion } from './check.js';
 import { cheapestOf } from './order.js';
 import { answerPersonQuestion } from './people.js';
@@ -42,18 +43,12 @@ export function promptFor(q) {
     if (s.qtyMissing) return t('askName');
     return t(s.unit === 'tab' ? 'askNameQtyTab' : 'askNameQtyPack', { n: String(s.qty) });
   }
-  if (q.unsure && q.options && q.options.length) return t('confirmMatch', { name: displayName(q.options[0]) });
+  // "डोलो 650, यही?" — the medicine named once, brand + strength, no "Tablet".
+  if (q.unsure && q.options && q.options.length) return confirmSentence(q.options[0], getLang());
   if (q.company) return t(q.company.bare ? 'companyAsk' : 'companyStock', { name: q.company.name, n: q.company.inStock });
   if (q.salt) return t('saltChoose', { salt: q.salt.label });
-  if (q.type === 'choose') {
-    // "Azithral 250 or 500?" when the options differ only by strength; else "Which Azithral?".
-    const brand = q.options[0].brand;
-    const sameBrand = q.options.every(o => (o.brand || '').toLowerCase() === (brand || '').toLowerCase());
-    const strengths = q.options.map(o => o.strength);
-    const distinct = strengths.every(Boolean) && new Set(strengths).size === strengths.length;
-    if (sameBrand && distinct) return t('chooseStrength', { name: brand, list: strengths.join(t('or')) });
-    return t('choose', { name: brand });
-  }
+  // "कौन सा? डोलो 650 या डोलो 500?" — each option named once (brand + strength).
+  if (q.type === 'choose') return chooseSentence(q.options, getLang());
   if (q.type === 'doctor') return t('askDoctor');
   if (q.type === 'customer') return t('askCustomer');
   return t('notFoundPick', { name: q.segment.spokenName });

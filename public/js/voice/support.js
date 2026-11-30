@@ -6,12 +6,11 @@
  *     mobile,      a phone / tablet (Android, iPhone, iPad — also an iPad that says "Macintosh")
  *     ios, android,
  *     inApp,       inside WhatsApp / Instagram / Facebook / another app's web view: built-in voice rarely works there
- *     mode         'speech'   the built-in mic works here (Android Chrome, desktop Chrome / Edge)
- *                  'keyboard' tapping the mic opens the "Type or dictate" box: speak with the keyboard's 🎤
- *                             (every iPhone / iPad browser: Safari's built-in recognition is unreliable there)
+ *     mode         'speech'   SpeechRecognition exists and this is not an iPhone / iPad: the built-in mic, on tap
+ *                             (Android Chrome, Samsung Internet, desktop Chrome / Edge ...)
+ *                  'keyboard' only iPhone / iPad (built-in recognition is unreliable there) and browsers without
+ *                             SpeechRecognition (Firefox, most in-app web views): the mic opens the keyboard's 🎤
  *   }
- * iPhone Chrome / Firefox / Edge (all WebKit, "CriOS" / "FxiOS" / "EdgiOS") have no working speech recognition;
- * Samsung Internet, Firefox and in-app web views either lack it or fail: they all get 'keyboard'.
  */
 export function detectVoiceSupport(win) {
   const w = win || {};
@@ -22,10 +21,7 @@ export function detectVoiceSupport(win) {
   const android = /Android/i.test(ua);
   const mobile = ios || android || /Mobile/i.test(ua);
   const inApp = /WhatsApp|Instagram|FBAN|FBAV|FB_IAB|Line\//i.test(ua) || (android && /; wv\)/.test(ua));
-  const iosOtherBrowser = ios && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
-  const samsung = /SamsungBrowser/i.test(ua);
-  const firefox = /Firefox|FxiOS/i.test(ua);
   const secure = w.isSecureContext !== false;
-  const speech = !!SpeechRec && secure && !inApp && !ios && !iosOtherBrowser && !samsung && !firefox;
+  const speech = !!SpeechRec && secure && !ios;
   return { SpeechRec: speech ? SpeechRec : null, mobile, ios, android, inApp, mode: speech ? 'speech' : 'keyboard' };
 }

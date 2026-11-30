@@ -50,6 +50,8 @@ export function billTotal() { return computeTotals().total; }
 
 // Add an item to the bill; if the same item with the same unit is there, add to its quantity.
 export function addLine(item, qty, unit) {
+  // Remembered for the reply ("डोलो 650, 2 पत्ते जोड़ दिए"): finishReply() says it once and clears it.
+  state.justAdded.push({ item, qty, unit });
   const existing = state.lines.find(l => l.item.id === item.id && l.unit === unit);
   if (existing) { existing.qty = round2(existing.qty + qty); return existing; }
   const line = { key: state.nextKey++, item, qty, unit };

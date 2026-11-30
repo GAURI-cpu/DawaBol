@@ -15,12 +15,12 @@
  *   voice.speak('Pan-D expires in 18 days', { sensitive: true }); // sensitive
  *   voice.speak([{ text: 'Total ₹69.' }, { text: 'Caution: paracetamol twice', sensitive: true }]);
  *   voice.clear();                                              // stop speaking, nothing left queued
- * The previous reply is always cancelled first, and the same text is never said twice within 3 s.
+ * The previous reply is always cancelled first, and the same text is never said twice within 8 s.
  */
 const MODES = ['normal', 'discreet', 'silent'];
 const MODE_KEY = 'pharmi_voiceMode';
 const BEEP_KEY = 'pharmi_beep';
-const REPEAT_MS = 3000;   // the same reply is not spoken twice within 3 s
+const REPEAT_MS = 8000;   // the same reply is not spoken twice within 8 s
 
 function createVoice(env) {
   env = env || {};
@@ -82,10 +82,12 @@ function createVoice(env) {
     const synth = env.synth, Utterance = env.Utterance;
     if (!text || !synth || !Utterance) return false;
     if (env.isListening && env.isListening()) return false;          // never talk over the chemist
-    const key = String(text).trim();
+    const spokenText = env.prepare ? env.prepare(text) : text;
+    const key = String(spokenText).trim().toLowerCase().replace(/\s+/g, ' ');
     if (key === last.text && now() - last.at < REPEAT_MS) return false;
-    synth.cancel();                                                   // one reply at a time: nothing queued behind it
-    const u = new Utterance(env.prepare ? env.prepare(text) : text);
+    // One reply at a time: whatever is being said or queued is dropped first.
+    if (synth.speaking || synth.pending || typeof synth.speaking === 'undefined') synth.cancel();
+    const u = new Utterance(spokenText);
     if (env.configure) env.configure(u);
     synth.speak(u);
     last = { text: key, at: now() };

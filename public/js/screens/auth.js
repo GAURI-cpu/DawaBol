@@ -101,7 +101,7 @@ async function busy(btn, task) {
 }
 
 async function show(mode, message) {
-  if (micCtl) micCtl.stop('dialog');
+  if (micCtl) micCtl.reset('signin');      // abort + forget the recognizer: the first tap after signing in starts fresh
   closeSheets();
   const box = $('auth');
   box.hidden = false;
@@ -204,7 +204,7 @@ export async function signOut(confirmed) {
       confirmLabel: t('signOut'), danger: true });
     if (!ok) return false;
   }
-  if (micCtl) micCtl.stop('dialog');
+  if (micCtl) micCtl.reset('signout');
   await api('/api/auth/signout', { method: 'POST' });
   setAccount(null);
   // Start again from the sign-in screen with nothing of this shop left in memory.

@@ -257,8 +257,11 @@ test('a duplicate final transcript is processed once (late onresult / second one
   mic.toggle();
   made[0].say([['Dolo 650 do patta', true]]);
   mic.toggle();                                     // stop -> onend -> handed over
-  made[0].say([['Dolo 650 do patta', true]]);       // a late result of the finished session
-  made[0].onend();                                  // and a second onend
+  // The finished recognizer's handlers are removed (and it is aborted): a late result or a second onend
+  // cannot reach the app at all.
+  eq([made[0].onresult, made[0].onend], [null, null], 'handlers removed');
+  if (made[0].onresult) made[0].say([['Dolo 650 do patta', true]]);
+  if (made[0].onend) made[0].onend();
   eq(texts, ['Dolo 650 do patta'], 'handed over once');
 });
 
@@ -277,7 +280,7 @@ test('the same final text from a new session within 2 s is dropped; after 2 s it
 
 /* ---------------- speak(): no repeats ---------------- */
 
-test('the same reply is not spoken twice (re-render / tab change within 3 s); a new reply cancels the old one', () => {
+test('the same reply is not spoken twice (re-render / tab change within 8 s); a new reply cancels the old one', () => {
   const clock = fakeClock();
   const { rec, voice } = fakeVoice(clock);
   voice.speak('Total ₹69');
@@ -289,6 +292,9 @@ test('the same reply is not spoken twice (re-render / tab change within 3 s); a 
   voice.speak('Azithral 250 ya 500?');
   eq(rec.spoken.length, 2);
   eq(rec.cancels, cancels + 1, 'previous speech cancelled before speaking');
+  clock.tick(5000);
+  voice.speak('Azithral 250 ya 500?');      // the same question again within 8 s: not repeated
+  eq(rec.spoken.length, 2, 'not repeated within 8 s');
   clock.tick(3100);
   voice.speak('Azithral 250 ya 500?');      // asked again on purpose, later
   eq(rec.spoken.length, 3);

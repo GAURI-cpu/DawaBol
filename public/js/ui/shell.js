@@ -106,7 +106,10 @@ export function setupShell() {
     langBtn.focus();
   }));
   document.querySelectorAll('.sidebar-tools [data-lang]').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
-  document.querySelectorAll('.bottom-nav [data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  document.querySelectorAll('.bottom-nav [data-view]').forEach(b => b.addEventListener('click', () => {
+    document.dispatchEvent(new CustomEvent('pharmi:tab', { detail: b.dataset.view }));   // the mic is released (voice/mic.js)
+    setView(b.dataset.view);
+  }));
   document.getElementById('toast').addEventListener('click', e => { e.currentTarget.hidden = true; });
   document.addEventListener('pharmi:lang', () => { renderTitle(); measureLayout(); });
   window.addEventListener('resize', measureLayout);

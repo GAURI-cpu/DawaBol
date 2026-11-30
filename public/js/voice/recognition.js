@@ -33,6 +33,8 @@ const LIMIT_CHOICES = [30000, 60000, 90000];
 const REPEAT_MS = 2000;   // the same final text again within 2 s is a duplicate, not a new order
 const QUICK_END_MS = 1500; // a run that ends this fast with nothing heard did not really listen
 const FAIL_LIMIT = 2;      // failures in a row before the app falls back to keyboard dictation
+const END_WAIT_MS = 1500;  // after stop(): wait this long for the browser's onend, then abort
+const STUCK_MS = 4000;     // a session with no "start" event from the browser after 4 s is stuck
 
 // Keys that toggle the mic: Space / Enter on the keyboard, and what Bluetooth remotes and
 // selfie buttons usually send (volume up, play/pause).
@@ -131,6 +133,10 @@ function createMic(env) {
   // or mobile browsers refuse to open the mic.
   function start() {
     if (on || !env.SpeechRec) return false;
+    // A recognizer left from before (stopped but never ended — Android after a dialog or a sign-in): hand over
+    // its words, then abort it, so the new one never meets "InvalidStateError: already started" or a busy mic.
+    if (session && !session.delivered) deliver(session);
+    if (rec) { detach(rec); rec = null; session = null; }
     if (env.beforeStart) env.beforeStart();
     const s = { id: nextSessionId++, finals: [], alts: [], interim: '', error: null, delivered: false, startedAt: now(), lastSpeechAt: now(), reason: '',
       sentCount: 0, sentText: '', sentAny: false, streamTimer: null, base: { finals: [], alts: [] }, heardAny: false, quickEnds: 0 };
@@ -159,7 +165,7 @@ function createMic(env) {
     // Every browser event goes to env.onEvent (the ?debug=1 panel shows them on the phone).
     const ev = (name, detail) => { if (env.onEvent) env.onEvent(name, detail === undefined ? '' : detail); };
     ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend'].forEach(name => {
-      r['on' + name] = () => ev(name);
+      r['on' + name] = () => { s.gotStart = true; ev(name); };
     });
     r.onnomatch = () => ev('nomatch');
     r.onresult = e => {
@@ -222,6 +228,8 @@ function createMic(env) {
         if (env.onState) env.onState({ on: false, reason: s.reason });
       }
       if (session === s) { rec = null; session = null; }
+      clearT(s.endTimer);
+      detach(r);
       // Nothing heard at all and the browser gave up at once (or a hard error): one failure towards the fallback.
       if (!s.heardAny && (FATAL.has(s.error) || (s.reason === 'ended' && quick))) failed(s.error || 'ended');
       deliver(s);
@@ -247,15 +255,50 @@ function createMic(env) {
     const s = session;
     if (s) s.reason = reason || 'tap';
     if (env.onState) env.onState({ on: false, reason: reason || 'tap' });
-    try { if (rec) rec.stop(); } catch (e) { /* already stopped */ }
+    const r = rec;
+    try { if (r) r.stop(); } catch (e) { /* already stopped */ }
+    // stop() lets the browser finish the last words (onend). Some Android builds never send onend: then the
+    // words heard so far are handed over and the recognizer is aborted after END_WAIT_MS, so the mic is free.
+    if (s && !s.delivered) {
+      s.endTimer = setT(() => {
+        if (s.delivered) return;
+        if (rec === r) { rec = null; session = null; }
+        deliver(s);
+        detach(r);
+      }, END_WAIT_MS);
+    }
     return true;
   }
 
-  const toggle = () => (on ? stop('tap') : start());
+  // Drop everything now (sign-out, sign-in, a tab change): abort the recognizer, remove its handlers, forget it,
+  // hand nothing over. The next tap starts a brand-new recognizer.
+  function release(reason) {
+    const s = session, r = rec;
+    rec = null;
+    session = null;
+    if (s) { s.delivered = true; clearT(s.streamTimer); clearT(s.endTimer); }
+    detach(r);
+    clearTimers();
+    if (on) { on = false; if (env.onState) env.onState({ on: false, reason: reason || 'release' }); }
+  }
+
+  // Remove a recognizer's handlers and abort it (releases the microphone).
+  function detach(r) {
+    if (!r) return;
+    for (const k of ['onstart', 'onaudiostart', 'onsoundstart', 'onspeechstart', 'onspeechend', 'onsoundend', 'onaudioend',
+      'onresult', 'onnomatch', 'onerror', 'onend']) { try { r[k] = null; } catch (e) { /* read-only */ } }
+    try { if (typeof r.abort === 'function') r.abort(); } catch (e) { /* already ended */ }
+  }
+
+  const stuck = () => on && session && !session.gotStart && !session.heardAny && now() - session.startedAt > STUCK_MS;
+  const toggle = () => {
+    if (stuck()) { release('stuck'); return start(); }
+    return on ? stop('tap') : start();
+  };
 
   // Hold-to-talk mode: press starts, release stops. In tap mode a press toggles and release does nothing.
   function press() { return settings().mode === 'hold' ? start() : toggle(); }
-  function release() { return settings().mode === 'hold' ? stop('release') : false; }
+  function releaseHold() { return settings().mode === 'hold' ? stop('release') : false; }
 
   // Keyboard / Bluetooth remote. phase "down" or "up". Returns true when the key was used.
   function key(e, phase) {
@@ -269,8 +312,8 @@ function createMic(env) {
     return true;
   }
 
-  return { start, stop, toggle, press, release, key, isOn: () => on, settings, sessionId: () => (session ? session.id : null),
-    failures: () => failures };
+  return { start, stop, toggle, press, release: releaseHold, reset: release, key, isOn: () => on, settings,
+    sessionId: () => (session ? session.id : null), failures: () => failures };
 }
 
 export { createMic, isToggleKey, isRemoteKey, DEFAULTS, SILENCE_CHOICES, LIMIT_CHOICES, REPEAT_MS, FAIL_LIMIT };

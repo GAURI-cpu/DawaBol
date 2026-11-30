@@ -37,6 +37,12 @@ export function counterTotals() {
 }
 export const rupees = n => '₹' + (Number.isInteger(n) ? n.toLocaleString('en-IN') : n.toFixed(2));
 
+// The total the counter shows (rounded as set), as a number.
+export function counterAmount() {
+  const tot = counterTotals();
+  return tot.approx ? tot.rounded : Math.round(tot.shown);
+}
+
 // "₹267" on screen, "दो सौ सड़सठ" aloud (the total is not sensitive).
 export function counterTotalPart() {
   const tot = counterTotals();

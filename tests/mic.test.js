@@ -271,12 +271,15 @@ test('feature detection: every iPhone / iPad browser uses the keyboard 🎤 (bui
   eq(pick(S.detectVoiceSupport(W(UA.ipadDesktopMode, { navigator: { userAgent: UA.ipadDesktopMode, maxTouchPoints: 5 } }))),
     ['keyboard', true, true, false], 'iPad asking for the desktop site');
 });
-test('feature detection: keyboard dictation on iPhone Chrome, Firefox, Samsung Internet, WhatsApp / Instagram, http, no API', () => {
+test('feature detection: any non-iOS browser WITH SpeechRecognition uses the built-in mic (Samsung Internet, an in-app view that has it)', () => {
+  eq(S.detectVoiceSupport(W(UA.samsung)).mode, 'speech', 'Samsung Internet');
+  eq(pick(S.detectVoiceSupport(W(UA.whatsapp))), ['speech', true, false, true], 'WhatsApp in-app with the API (banner still shown)');
+});
+test('feature detection: keyboard dictation only on iPhone / iPad and without SpeechRecognition', () => {
   eq(S.detectVoiceSupport(W(UA.iphoneChrome)).mode, 'keyboard', 'iPhone Chrome');
   eq(S.detectVoiceSupport(W(UA.firefoxAndroid, { webkitSpeechRecognition: undefined })).mode, 'keyboard', 'Firefox');
-  eq(S.detectVoiceSupport(W(UA.samsung)).mode, 'keyboard', 'Samsung Internet');
-  eq(pick(S.detectVoiceSupport(W(UA.whatsapp))), ['keyboard', true, false, true], 'WhatsApp in-app');
-  eq(pick(S.detectVoiceSupport(W(UA.instagramIos))), ['keyboard', true, true, true], 'Instagram in-app');
+  eq(pick(S.detectVoiceSupport(W(UA.whatsapp, { webkitSpeechRecognition: undefined }))), ['keyboard', true, false, true], 'WhatsApp without the API');
+  eq(pick(S.detectVoiceSupport(W(UA.instagramIos))), ['keyboard', true, true, true], 'Instagram in-app on iPhone');
   eq(S.detectVoiceSupport(W(UA.androidChrome, { isSecureContext: false })).mode, 'keyboard', 'not https');
   eq(S.detectVoiceSupport(W(UA.androidChrome, { webkitSpeechRecognition: undefined })).mode, 'keyboard', 'no API');
 });
@@ -388,6 +391,79 @@ test('every error code reaches onError, "aborted" too unless the chemist stopped
     fail(x.made[0], code);
     eq(x.errors, [code], code);
   }
+});
+
+/* ---------------- Android lifecycle: a new recognizer per tap, release, no double start ---------------- */
+
+// A recognizer that records abort() and, optionally, never sends onend after stop() (some Android builds).
+function lifecycleSetup(opts) {
+  const o = opts || {};
+  const made = [];
+  class Rec {
+    constructor() { this.started = 0; this.stopped = 0; this.aborted = 0; made.push(this); }
+    start() { if (this.started) throw new Error("InvalidStateError: recognition has already started"); this.started++; }
+    stop() { this.stopped++; if (!o.noEnd) this.end(); }
+    abort() { this.aborted++; }
+    end() { if (!this.ended) { this.ended = true; if (this.onend) this.onend(); } }
+    say(results) { this.onresult({ results: results.map(([text, isFinal]) => Object.assign([{ transcript: text }], { isFinal })) }); }
+  }
+  const clock = fakeClock();
+  const texts = [], states = [];
+  const mic = M.createMic({ SpeechRec: Rec, mobile: true, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    settings: () => ({}), lang: () => 'en-IN', onText: t => texts.push(t), onState: s => states.push(s.on) });
+  return { mic, clock, made, texts, states };
+}
+
+test('Android: a NEW recognizer on every tap, continuous=false, interimResults, maxAlternatives 5, lang from the setting', () => {
+  const { mic, made } = lifecycleSetup();
+  mic.toggle(); mic.toggle(); mic.toggle();
+  eq(made.length, 2, 'two taps on -> two recognizer objects');
+  eq(made[0] === made[1], false);
+  eq([made[1].continuous, made[1].interimResults, made[1].maxAlternatives, made[1].lang], [false, true, 5, 'en-IN']);
+  eq([made[0].onresult, made[0].onend], [null, null], 'the finished one: handlers removed');
+});
+test('reset() (sign-out / sign-in / tab tap): abort, handlers removed, nothing handed over; the next tap works at once', () => {
+  const { mic, made, texts } = lifecycleSetup();
+  mic.toggle();
+  made[0].say([['dolo do patte', false]]);
+  mic.reset('signout');
+  eq([mic.isOn(), made[0].aborted, made[0].onresult, texts], [false, 1, null, []]);
+  // signed in again, first tap:
+  eq(mic.toggle(), true, 'started on the first tap');
+  made[1].say([['pan d ek strip', true]]);
+  mic.toggle();
+  eq(texts, ['pan d ek strip']);
+});
+test('Android that never sends onend after stop(): the words are handed over after 1.5 s and the recognizer is aborted', () => {
+  const { mic, clock, made, texts } = lifecycleSetup({ noEnd: true });
+  mic.toggle();
+  made[0].say([['dolo 650 do patte', true]]);
+  mic.toggle();
+  eq(texts, [], 'waiting for onend');
+  clock.tick(1500);
+  eq([texts, made[0].aborted], [['dolo 650 do patte'], 1]);
+  eq(mic.toggle(), true, 'the next tap starts a new recognizer');
+  eq(made.length, 2);
+});
+test('no double start: tapping again before the old recognizer ended aborts it first (no InvalidStateError)', () => {
+  const { mic, made, texts } = lifecycleSetup({ noEnd: true });
+  mic.toggle();
+  made[0].say([['dolo do patte', true]]);
+  mic.toggle();                                   // stopped, but onend never came
+  eq(mic.toggle(), true, 'started again straight away');
+  eq([made.length, made[0].aborted, made[1].started], [2, 1, 1]);
+  eq(texts, ['dolo do patte'], 'the earlier words were handed over, once');
+});
+test('a stuck session (the browser never said "start" in 4 s): the next tap restarts instead of stopping', () => {
+  const { mic, clock, made } = lifecycleSetup();
+  mic.toggle();
+  clock.tick(4500);
+  eq(mic.toggle(), true, 'restarted');
+  eq([mic.isOn(), made.length, made[0].aborted], [true, 2, 1]);
+  made[1].onstart();
+  clock.tick(4500);
+  mic.toggle();
+  eq(mic.isOn(), false, 'a working session is stopped by a tap as usual');
 });
 
 console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`);
