@@ -6,6 +6,11 @@
  *   - after a hard limit (default 60 s on; setting 30 / 60 / 90 s),
  *   - when the browser ends the session on its own (it is NOT restarted),
  *   - when the app goes to the background or a dialog opens (the app calls stop()).
+ * Phones (env.mobile): short runs (continuous = false, interim results on), restarted on onend while the mic is on,
+ * until a tap or the silence timer; this is what Android Chrome and iPhone Safari do reliably. A fatal error
+ * (mic blocked, Siri dictation off, no network, no microphone) stops it. Two failures in a row (start refused,
+ * fatal error, or a session that ended at once with nothing heard) call env.onUnavailable(): the app then uses
+ * keyboard dictation instead.
  * Streaming (env.streamMs > 0, the app uses 700 ms): while the mic stays on, every finished phrase is handed to
  * onText() as soon as the recognizer has been quiet for streamMs with nothing unfinished pending, so a fast
  * "dolo 650 do patte pan d ek strip azithral 500 teen goli" is billed while the chemist keeps talking and words
@@ -26,6 +31,8 @@ const DEFAULTS = { mode: 'tap', silenceMs: 10000, limitMs: 60000 };
 const SILENCE_CHOICES = [5000, 10000, 15000];
 const LIMIT_CHOICES = [30000, 60000, 90000];
 const REPEAT_MS = 2000;   // the same final text again within 2 s is a duplicate, not a new order
+const QUICK_END_MS = 1500; // a run that ends this fast with nothing heard did not really listen
+const FAIL_LIMIT = 2;      // failures in a row before the app falls back to keyboard dictation
 
 // Keys that toggle the mic: Space / Enter on the keyboard, and what Bluetooth remotes and
 // selfie buttons usually send (volume up, play/pause).
@@ -108,35 +115,67 @@ function createMic(env) {
     silenceTimer = setT(() => { if (on && session === s) stop('silence'); }, settings().silenceMs);
   }
 
+  // Browser errors that end listening for good (no restart); every other error ends one short run only.
+  const FATAL = new Set(['not-allowed', 'service-not-allowed', 'audio-capture', 'network', 'language-not-supported', 'bad-grammar']);
+  // Failures in a row (a start that throws, a fatal error, or a session that ended by itself at once with
+  // nothing heard): after FAIL_LIMIT the app switches to keyboard dictation (env.onUnavailable).
+  let failures = 0;
+  function failed(reason) {
+    failures++;
+    if (failures >= FAIL_LIMIT && env.onUnavailable) env.onUnavailable(reason);
+  }
+
+  // Start listening. Called straight from the tap handler: everything up to r.start() is synchronous,
+  // or mobile browsers refuse to open the mic.
   function start() {
     if (on || !env.SpeechRec) return false;
     if (env.beforeStart) env.beforeStart();
     const s = { id: nextSessionId++, finals: [], alts: [], interim: '', error: null, delivered: false, startedAt: now(), lastSpeechAt: now(), reason: '',
-      sentCount: 0, sentText: '', sentAny: false, streamTimer: null };
+      sentCount: 0, sentText: '', sentAny: false, streamTimer: null, base: { finals: [], alts: [] }, heardAny: false, quickEnds: 0 };
+    if (!run(s)) return false;
+    session = s;
+    on = true;
+    armSilence(s);
+    const limitMs = settings().limitMs;
+    limitTimer = setT(() => { if (on && session === s) stop('limit'); }, limitMs);
+    if (env.onState) env.onState({ on: true, reason: 'start', limitMs });
+    return true;
+  }
+
+  // One recognizer run. Desktop: one continuous run per session. Mobile (env.mobile): short runs
+  // (continuous = false is what Android Chrome and iPhone Safari do reliably), restarted on onend while the mic
+  // is on, until the chemist taps off or the silence timer stops it; the words of every run are kept.
+  function run(s) {
+    const mobile = !!env.mobile;
     const r = new env.SpeechRec();
+    const runStarted = now();
+    let runHeard = false;
     r.lang = env.lang ? env.lang() : 'hi-IN';
-    r.continuous = true;
+    r.continuous = !mobile;
     r.interimResults = true;
     r.maxAlternatives = 5;   // misheard names: the app scores every alternative (voice/reading.js)
     r.onresult = e => {
-      if (s.delivered) return;                 // a late result of a finished session
-      s.finals = [];
-      s.alts = [];
-      s.interim = '';
+      if (s.delivered || rec !== r) return;    // a late result of a finished session or run
+      const finals = [], altsList = [];
+      let interim = '';
       for (let i = 0; i < e.results.length; i++) {
         const res = e.results[i];
         const piece = String(res[0].transcript || '').trim();
-        if (!res.isFinal) { s.interim += ' ' + piece; continue; }
+        if (!res.isFinal) { interim += ' ' + piece; continue; }
         const alts = [];
         for (let a = 0; a < (res.length || 1); a++) {
           const alt = res[a];
           if (alt && String(alt.transcript || '').trim()) alts.push({ transcript: String(alt.transcript).trim(), confidence: Number(alt.confidence) || 0 });
         }
         // Some Android builds repeat earlier text in each new final result: keep the longer one.
-        const last = s.finals[s.finals.length - 1];
-        if (last && piece.toLowerCase().startsWith(last.toLowerCase())) { s.finals[s.finals.length - 1] = piece; s.alts[s.alts.length - 1] = alts; }
-        else if (piece) { s.finals.push(piece); s.alts.push(alts); }
+        const last = finals[finals.length - 1];
+        if (last && piece.toLowerCase().startsWith(last.toLowerCase())) { finals[finals.length - 1] = piece; altsList[altsList.length - 1] = alts; }
+        else if (piece) { finals.push(piece); altsList.push(alts); }
       }
+      s.finals = s.base.finals.concat(finals);
+      s.alts = s.base.alts.concat(altsList);
+      s.interim = interim;
+      if (finals.length || interim.trim()) { runHeard = true; s.heardAny = true; failures = 0; }
       s.lastSpeechAt = now();
       if (on && session === s) armSilence(s);   // silence is counted from the last recognised speech
       if (env.onLive) env.onLive(textOf(s));
@@ -147,28 +186,40 @@ function createMic(env) {
         s.streamTimer = s.interim.trim() || !unsent(s, false).text ? null : setT(() => flush(s), streamMs);
       }
     };
-    r.onerror = e => { if (!s.delivered) s.error = e && e.error; };
+    r.onerror = e => { if (!s.delivered && rec === r) s.error = e && e.error; };
     r.onend = () => {
-      if (s.delivered) return;                 // a second onend for the same session
+      if (s.delivered || rec !== r) return;    // a second onend, or an old run
+      const quick = !runHeard && now() - runStarted < QUICK_END_MS;
+      s.quickEnds = quick ? s.quickEnds + 1 : 0;
+      // Mobile: keep listening with a new short run (words said so far are kept, unfinished ones too).
+      if (mobile && on && session === s && !FATAL.has(s.error) && s.quickEnds < 3) {
+        const tail = s.interim.trim();
+        s.base = { finals: s.finals.concat(tail ? [tail] : []), alts: s.alts.concat(tail ? [[{ transcript: tail, confidence: 1 }]] : []) };
+        s.finals = s.base.finals.slice();
+        s.alts = s.base.alts.slice();
+        s.interim = '';
+        s.error = null;                        // "no-speech" between two runs is normal
+        if (run(s)) return;
+      }
       if (session === s && on) {
-        // The browser stopped by itself (silence, ~60 s, network): an automatic stop, never a restart.
+        // The browser stopped by itself (desktop: silence, ~60 s, network): an automatic stop, never a restart.
         on = false;
         s.reason = s.reason || 'ended';
         clearTimers();
         if (env.onState) env.onState({ on: false, reason: s.reason });
       }
       if (session === s) { rec = null; session = null; }
+      // Nothing heard at all and the browser gave up at once (or a hard error): one failure towards the fallback.
+      if (!s.heardAny && (FATAL.has(s.error) || (s.reason === 'ended' && quick))) failed(s.error || 'ended');
       deliver(s);
     };
     try { r.start(); }
-    catch (err) { if (env.onError) env.onError(err && err.message ? err.message : 'start'); return false; }
+    catch (err) {
+      failed('start');
+      if (env.onError) env.onError(err && err.message ? err.message : 'start');
+      return false;
+    }
     rec = r;
-    session = s;
-    on = true;
-    armSilence(s);
-    const limitMs = settings().limitMs;
-    limitTimer = setT(() => { if (on && session === s) stop('limit'); }, limitMs);
-    if (env.onState) env.onState({ on: true, reason: 'start', limitMs });
     return true;
   }
 
@@ -203,7 +254,8 @@ function createMic(env) {
     return true;
   }
 
-  return { start, stop, toggle, press, release, key, isOn: () => on, settings, sessionId: () => (session ? session.id : null) };
+  return { start, stop, toggle, press, release, key, isOn: () => on, settings, sessionId: () => (session ? session.id : null),
+    failures: () => failures };
 }
 
-export { createMic, isToggleKey, isRemoteKey, DEFAULTS, SILENCE_CHOICES, LIMIT_CHOICES, REPEAT_MS };
+export { createMic, isToggleKey, isRemoteKey, DEFAULTS, SILENCE_CHOICES, LIMIT_CHOICES, REPEAT_MS, FAIL_LIMIT };

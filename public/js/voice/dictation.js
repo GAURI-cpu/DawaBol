@@ -12,6 +12,9 @@
  *   input.addEventListener('input', () => d.input(input.value));
  *   form submit (Enter)  -> d.enter(input.value)
  *   after a submit the caller clears the box (d.reset() is called by submit).
+ *   d.arm()     keyboard dictation (the phone keyboard's 🎤, after a tap on Pharmi's mic where the browser has no
+ *               speech recognition): its words arrive one by one, not in a burst, so while armed ANY change is
+ *               submitted 1.2 s after the box stops changing. d.disarm() when the box is closed.
  */
 export const QUIET_MS = 1200;      // auto-submit this long after the last change, once a burst came in
 export const BURST_CHARS = 12;     // this many characters added ...
@@ -27,6 +30,7 @@ export function createDictation(env) {
   let recent = [];          // [{ at, added }] characters added recently
   let burst = false;        // a burst came in since the last submit
   let timer = null;
+  let armed = false;        // keyboard dictation: every change counts (stays on across submits)
 
   function reset() { clearT(timer); timer = null; last = ''; recent = []; burst = false; }
 
@@ -48,11 +52,12 @@ export function createDictation(env) {
     if (recent.reduce((n, r) => n + r.added, 0) >= BURST_CHARS) burst = true;
     if (!text.trim()) { reset(); return; }
     clearT(timer);
-    timer = burst ? setT(() => fire(last), quietMs) : null;
+    timer = burst || armed ? setT(() => fire(last), quietMs) : null;
   }
 
   // Enter / the Add button: submit now.
   function enter(value) { return fire(value); }
 
-  return { input, enter, reset, isBurst: () => burst };
+  return { input, enter, reset, isBurst: () => burst || armed, arm: () => { armed = true; }, disarm: () => { armed = false; },
+    isArmed: () => armed };
 }

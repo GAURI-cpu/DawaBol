@@ -124,6 +124,23 @@ test('Enter during a burst submits now and does not submit again later; an empti
   eq(sent.length, 1, 'cleared box: nothing sent');
 });
 
+test('keyboard dictation (mic fallback, arm()): words arriving one by one are submitted 1.2 s after they stop', () => {
+  const { clock, sent, d } = setup();
+  d.arm();
+  // The phone keyboard's 🎤 types word by word, ~400 ms apart: never a burst.
+  for (const part of ['Dolo', 'Dolo 650', 'Dolo 650 do', 'Dolo 650 do patte']) { d.input(part); clock.tick(400); }
+  eq(sent, [], 'not while words still arrive');
+  clock.tick(800);
+  eq(sent, ['Dolo 650 do patte'], 'submitted after 1.2 s of no change');
+  d.input('Pan-D'); clock.tick(300); d.input('Pan-D ek strip');
+  clock.tick(1200);
+  eq(sent, ['Dolo 650 do patte', 'Pan-D ek strip'], 'stays armed for the next order');
+  d.disarm();
+  typeSlowly(d, clock, 'Dolo', 200);
+  clock.tick(5000);
+  eq(sent.length, 2, 'disarmed (keyboard closed): normal typing waits for Enter');
+});
+
 test('the auto-submitted text adds 2 items in the demo shop: Dolo 650 x2, Pan-D x1 (same pipeline as the mic)', async () => {
   store.db = shops.demoDb();
   matching.buildMatchIndex();

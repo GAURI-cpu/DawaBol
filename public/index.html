@@ -102,6 +102,10 @@
       <!-- ============ 1. Counter: "Kitna hua?", bill → checkout, parchi check, quick-tap top sellers ============ -->
       <section id="view-counter" class="view" aria-labelledby="tab-counter">
         <p id="mic-unsupported" class="notice notice-warn" hidden data-i18n="micUnsupported">Voice input is not available in this browser.</p>
+        <div id="inapp-banner" class="notice notice-warn inapp-banner" role="note" hidden>
+          <p data-i18n="inAppBanner">For voice, open in Chrome/Safari.</p>
+          <button type="button" id="inapp-close" class="btn btn-text btn-sm" data-i18n="close">Close</button>
+        </div>
         <div id="mic-blocked" class="notice notice-warn mic-blocked" role="alert" hidden>
           <p data-i18n="micBlocked">Microphone blocked. Click the lock icon in the address bar → Allow microphone, then reload.</p>
           <button type="button" id="btn-type-instead" class="btn btn-secondary btn-sm"><span data-i18n="typeInstead">You can type instead</span></button>

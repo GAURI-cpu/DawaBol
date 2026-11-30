@@ -11,6 +11,8 @@ import { measureLayout } from '../ui/shell.js';
 import { handleText } from './commands.js';
 import { createDictation } from './dictation.js';
 
+let dictation = null;   // set up in setupTyping()
+
 // Desktop (a wide screen with a mouse): the box stays open under the mic.
 const isDesktop = () => !!(window.matchMedia && window.matchMedia('(min-width: 1024px) and (pointer: fine)').matches);
 
@@ -28,6 +30,15 @@ export function setTyping(on, focus) {
 // A field that takes typing has the focus: "/" is a character there, not the shortcut.
 const typingIn = el => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
 
+// The mic where the browser cannot listen (iPhone Chrome, Firefox, Samsung Internet, WhatsApp...): open the box
+// and the phone keyboard (focus inside the tap, or the keyboard does not open) for the keyboard's own 🎤.
+// What it types is submitted 1.2 s after it stops changing, through the same path as the mic.
+export function startKeyboardDictation() {
+  ui.typeSticky = true;
+  setTyping(true, true);
+  if (dictation) dictation.arm();
+}
+
 export function setupTyping() {
   const form = $('type-form');
   const input = $('type-input');
@@ -42,7 +53,7 @@ export function setupTyping() {
     setTyping(false, false);
     if (!form.hidden) input.focus();
   };
-  const dictation = createDictation({ submit: text => submit(text, true) });
+  dictation = createDictation({ submit: text => submit(text, true) });
 
   form.addEventListener('submit', e => {
     e.preventDefault();
@@ -58,10 +69,14 @@ export function setupTyping() {
   // Tapping Add must not blur the input first (the box would close before the tap lands).
   $('type-add').addEventListener('pointerdown', e => e.preventDefault());
   input.addEventListener('blur', () => {
-    setTimeout(() => { if (!form.contains(document.activeElement) && !input.value.trim()) setTyping(false); }, 150);
+    setTimeout(() => {
+      if (form.contains(document.activeElement) || input.value.trim()) return;
+      dictation.disarm();                      // keyboard closed: back to normal typing
+      setTyping(false);
+    }, 150);
   });
   input.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { input.value = ''; dictation.reset(); input.blur(); setTyping(false); }
+    if (e.key === 'Escape') { input.value = ''; dictation.reset(); dictation.disarm(); input.blur(); setTyping(false); }
   });
 
   // "/" anywhere (not while typing in another field) opens the box and puts the cursor in it.

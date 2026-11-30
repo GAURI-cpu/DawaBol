@@ -61,6 +61,26 @@ export function measureLayout() {
   root.style.setProperty('--nav-h', (!wide && nav ? nav.offsetHeight : 0) + 'px');
 }
 
+// Phones: the keyboard must never cover the mic or the "Type or dictate" box. iPhone Safari (and Android Chrome
+// since v108) keep the page's height when the keyboard opens and only shrink the visual viewport: while it is open,
+// the app is sized to the visible part (--vvh) and moved with it (--vvtop), and the tabs make room (.kb-open).
+export function trackKeyboard() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const root = document.documentElement;
+  const update = () => {
+    const kb = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+    const open = kb > 80 && !(window.matchMedia && window.matchMedia('(min-width: 1024px)').matches);
+    root.classList.toggle('kb-open', open);
+    root.style.setProperty('--vvh', Math.round(vv.height) + 'px');
+    root.style.setProperty('--vvtop', Math.round(vv.offsetTop) + 'px');
+    measureLayout();
+  };
+  vv.addEventListener('resize', update);
+  vv.addEventListener('scroll', update);
+  update();
+}
+
 // A small menu under a header button (language, voice mode): open / close, outside tap and Escape close it.
 export function menu(btn, box, onOpen) {
   const set = open => {
@@ -90,6 +110,7 @@ export function setupShell() {
   document.getElementById('toast').addEventListener('click', e => { e.currentTarget.hidden = true; });
   document.addEventListener('pharmi:lang', () => { renderTitle(); measureLayout(); });
   window.addEventListener('resize', measureLayout);
+  trackKeyboard();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureLayout);
   if (typeof ResizeObserver === 'function') {
     const ro = new ResizeObserver(measureLayout);

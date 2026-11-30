@@ -242,5 +242,131 @@ test('streaming: unfinished words when the chemist stops are still handed over',
   eq(texts, ['dolo do patte pan d']);
 });
 
+/* ---------------- Phones: feature detection, short runs that restart, errors, fallback ---------------- */
+
+const S = require('../public/js/voice/support.js');
+const UA = {
+  androidChrome: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+  iphoneSafari: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+  iphoneChrome: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.54 Mobile/15E148 Safari/604.1',
+  firefoxAndroid: 'Mozilla/5.0 (Android 14; Mobile; rv:127.0) Gecko/127.0 Firefox/127.0',
+  samsung: 'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/121.0.0.0 Mobile Safari/537.36',
+  whatsapp: 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36 WhatsApp/2.24',
+  instagramIos: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 330.0',
+  desktopChrome: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  ipadDesktopMode: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15'
+};
+function W(ua, extra) {
+  function Rec() {}
+  return Object.assign({ navigator: { userAgent: ua, maxTouchPoints: 0 }, isSecureContext: true, webkitSpeechRecognition: Rec }, extra || {});
+}
+const pick = r => [r.mode, r.mobile, r.ios, r.inApp];
+
+test('feature detection: built-in mic on Android Chrome, iPhone Safari and desktop Chrome', () => {
+  eq(pick(S.detectVoiceSupport(W(UA.androidChrome))), ['speech', true, false, false], 'Android Chrome');
+  eq(pick(S.detectVoiceSupport(W(UA.iphoneSafari))), ['speech', true, true, false], 'iPhone Safari');
+  eq(pick(S.detectVoiceSupport(W(UA.desktopChrome))), ['speech', false, false, false], 'desktop Chrome');
+  eq(pick(S.detectVoiceSupport(W(UA.ipadDesktopMode, { navigator: { userAgent: UA.ipadDesktopMode, maxTouchPoints: 5 } }))),
+    ['speech', true, true, false], 'iPad asking for the desktop site');
+});
+test('feature detection: keyboard dictation on iPhone Chrome, Firefox, Samsung Internet, WhatsApp / Instagram, http, no API', () => {
+  eq(S.detectVoiceSupport(W(UA.iphoneChrome)).mode, 'keyboard', 'iPhone Chrome');
+  eq(S.detectVoiceSupport(W(UA.firefoxAndroid, { webkitSpeechRecognition: undefined })).mode, 'keyboard', 'Firefox');
+  eq(S.detectVoiceSupport(W(UA.samsung)).mode, 'keyboard', 'Samsung Internet');
+  eq(pick(S.detectVoiceSupport(W(UA.whatsapp))), ['keyboard', true, false, true], 'WhatsApp in-app');
+  eq(pick(S.detectVoiceSupport(W(UA.instagramIos))), ['keyboard', true, true, true], 'Instagram in-app');
+  eq(S.detectVoiceSupport(W(UA.androidChrome, { isSecureContext: false })).mode, 'keyboard', 'not https');
+  eq(S.detectVoiceSupport(W(UA.androidChrome, { webkitSpeechRecognition: undefined })).mode, 'keyboard', 'no API');
+});
+test('feature detection: webkitSpeechRecognition is preferred over SpeechRecognition', () => {
+  function A() {} function B() {}
+  eq(S.detectVoiceSupport(W(UA.androidChrome, { webkitSpeechRecognition: A, SpeechRecognition: B })).SpeechRec === A, true);
+  eq(S.detectVoiceSupport(W(UA.androidChrome, { webkitSpeechRecognition: undefined, SpeechRecognition: B })).SpeechRec === B, true);
+});
+
+// The mic on a phone: env.mobile, with errors / fallback recorded.
+function mobileSetup(opts) {
+  const clock = fakeClock();
+  const { FakeRec, made } = fakeRecognition();
+  const texts = [], errors = [], unavailable = [], live = [];
+  const mic = M.createMic(Object.assign({ SpeechRec: FakeRec, mobile: true, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    settings: () => ({}), lang: () => 'en-IN', onText: t => texts.push(t), onError: c => errors.push(c), onLive: t => live.push(t),
+    onUnavailable: r => unavailable.push(r) }, opts || {}));
+  return { mic, clock, made, texts, errors, unavailable, live };
+}
+const fail = (rec, code) => { rec.onerror({ error: code }); rec.end(); };
+
+test('mobile: short runs (continuous off, interim on, language from the setting), restarted while the mic is on', () => {
+  const { mic, clock, made, texts, live } = mobileSetup();
+  eq(mic.toggle(), true, 'started synchronously by the tap');
+  eq([made[0].started, made[0].continuous, made[0].interimResults, made[0].lang], [1, false, true, 'en-IN']);
+  made[0].say([['dolo 650', false]]);
+  eq(live[live.length - 1], 'dolo 650', 'live interim text');
+  clock.tick(2000);
+  made[0].say([['dolo 650 do patte', true]]);
+  made[0].end();                                   // the phone ends the run after a pause
+  eq([made.length, made[1].started, mic.isOn()], [2, 1, true], 'a new run started, still listening');
+  clock.tick(2000);
+  made[1].say([['pan d ek strip', true]]);
+  mic.toggle();                                    // tap off
+  eq(texts, ['dolo 650 do patte pan d ek strip'], 'the words of both runs, once');
+});
+test('mobile: unfinished words at the end of a run are kept; 10 s of silence stops it', () => {
+  const { mic, clock, made, texts } = mobileSetup();
+  mic.toggle();
+  made[0].say([['dolo do patte', false]]);
+  made[0].end();
+  eq(made.length, 2, 'restarted');
+  clock.tick(10000);
+  eq([mic.isOn(), texts], [false, ['dolo do patte']], 'silence: stopped, text kept');
+});
+test('mobile: "no-speech" between runs restarts quietly; a blocked mic stops with "not-allowed" (no restart)', () => {
+  const { mic, clock, made, errors } = mobileSetup();
+  mic.toggle();
+  clock.tick(5000);
+  fail(made[0], 'no-speech');
+  eq([made.length, mic.isOn(), errors], [2, true, []], 'no-speech: restarted, nothing reported');
+  fail(made[1], 'not-allowed');
+  eq([made.length, mic.isOn(), errors], [2, false, ['not-allowed']], 'blocked: stopped and reported');
+});
+test('mobile errors are reported by code: service-not-allowed (iPhone dictation off), network, audio-capture', () => {
+  for (const code of ['service-not-allowed', 'network', 'audio-capture']) {
+    const { mic, made, errors } = mobileSetup();
+    mic.toggle();
+    fail(made[0], code);
+    eq([errors, mic.isOn()], [[code], false], code);
+  }
+});
+test('fallback: two failures in a row (a run that ends at once with nothing heard) -> onUnavailable once', () => {
+  const { mic, made, unavailable } = mobileSetup({ mobile: false });
+  mic.toggle(); made[0].end();
+  eq(unavailable, [], 'one failure is not enough');
+  mic.toggle(); made[1].end();
+  eq(unavailable, ['ended'], 'second failure: switch to keyboard dictation');
+});
+test('fallback: start() refused twice -> onUnavailable; a session that heard words resets the count', () => {
+  let throwIt = true;
+  const { FakeRec, made } = fakeRecognition();
+  class Refusing extends FakeRec { start() { if (throwIt) throw new Error('not allowed here'); super.start(); } }
+  const { mic, unavailable, errors } = mobileSetup({ SpeechRec: Refusing });
+  eq(mic.toggle(), false, 'refused');
+  throwIt = false;
+  mic.toggle();
+  const rec = made.find(r => r.started);
+  rec.say([['dolo', true]]);
+  mic.toggle();
+  throwIt = true;
+  mic.toggle();
+  eq([unavailable, errors.length], [[], 2], 'count reset by the session that worked');
+  mic.toggle();
+  eq(unavailable, ['start']);
+});
+test('mobile: a fatal error twice -> onUnavailable (e.g. iPhone with Siri dictation off)', () => {
+  const { mic, made, unavailable } = mobileSetup();
+  mic.toggle(); fail(made[0], 'service-not-allowed');
+  mic.toggle(); fail(made[1], 'service-not-allowed');
+  eq(unavailable, ['service-not-allowed']);
+});
+
 console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`);
 process.exit(failed ? 1 : 0);

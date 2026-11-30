@@ -72,6 +72,15 @@ export function showHeard(text) {
   showCaption();
 }
 
+// While listening: "Sun raha hoon…" in the caption (live words replace it), never echoed on the sale card.
+export function showListening(text) {
+  const heard = $('heard');
+  heard.textContent = text || '…';
+  heard.dataset.filled = '1';
+  heard.title = '';
+  showCaption();
+}
+
 // The caption bubble: visible while there is something to show, fades 6 s after the last change
 // (it stays while the mic is listening).
 export let captionTimer = null;
