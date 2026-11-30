@@ -14,6 +14,7 @@ import { state, ui } from '../../state/store.js';
 import { showToast } from '../../ui/components/index.js';
 import { $ } from '../../ui/dom.js';
 import { displayName, shortName } from '../../ui/format.js';
+import { forgetKnownWords } from '../../voice/reading.js';
 
 /* ================================================================ *
  * Questions
@@ -76,11 +77,14 @@ export async function chooseOption(q, item) {
 }
 
 // Remember "ajithral" -> Azithral 500 on the server, when the spoken name was not the brand itself.
+// The phrase saved is what was HEARD ("pandey"), not the brand it was read as ("pan d"), so next time the same
+// words are spotted as this shop's alias and added without a question.
 export async function learnAlias(segment, item) {
-  const spoken = segment && segment.spokenName;
-  if (!spoken || P.normalize(spoken) === P.normalize(item.brand || '')) return;
+  const spot = segment && segment.spot;
+  const spoken = spot && !spot.alias && spot.heard ? spot.heard : segment && segment.spokenName;
+  if (!spoken || P.normalize(spoken) === P.normalize(item.brand || '') || P.phon(spoken) === P.phon(item.brand || '')) return;
   const res = await api('/api/aliases', { method: 'POST', body: { spoken, strength: segment.strength || '', id: item.id } });
-  if (res.status === 201) showToast(t('learned', { spoken, name: shortName(item) }), 'ok');
+  if (res.status === 201) { forgetKnownWords(); showToast(t('learned', { spoken, name: shortName(item) }), 'ok'); }
 }
 
 // "Kaunsi dawai?" answered: the medicine said now gets the quantity said before ("do patte" … "Dolo 650").

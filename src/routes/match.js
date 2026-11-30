@@ -4,7 +4,7 @@
 'use strict';
 const { store, scheduleSave } = require('../db/store');
 const P = require('../services/parser');
-const { hasItem, knownBrandWords, match } = require('../services/matching');
+const { hasItem, knownBrandWords, match, spotLexicon } = require('../services/matching');
 const { checkOne } = require('../services/availability');
 const { readJson } = require('../http/body');
 const { sendJson } = require('../http/router');
@@ -32,7 +32,8 @@ function register(r) {
   });
 
   // GET /api/match/words — brand words for re-splitting run-together speech ("dolodo" -> "dolo do")
-  r.get('/api/match/words', () => ({ words: knownBrandWords() }));
+  // brands / aliases: the lexicon for sound-based brand spotting (shop stock first, then common brands)
+  r.get('/api/match/words', () => Object.assign({ words: knownBrandWords() }, spotLexicon()));
 
   // GET/POST /api/aliases — teach "what the shopkeeper says" -> medicine id
   r.get('/api/aliases', () => store.db.aliases);

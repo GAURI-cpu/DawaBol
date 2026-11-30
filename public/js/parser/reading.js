@@ -14,6 +14,7 @@
  */
 import { decide, matchConfidence, parseOrder, rankOf } from './order.js';
 import { FILLER_WORDS, NUMBER_WORDS, UNIT_WORDS, normalize } from './text.js';
+import { spotReading } from './spot.js';
 
 // Variant letters said after a brand, as speech writes them: "pan di" / "pandi" -> "pan d".
 const LETTER_SUFFIX = { d: 'd', di: 'd', dee: 'd', m: 'm', em: 'm', h: 'h', ech: 'h', l: 'l', el: 'l', p: 'p', pi: 'p',
@@ -103,7 +104,11 @@ function allSure(segments, resultsFor) {
 const queryKey = seg => seg.spokenName + '|' + (seg.strength || '');
 // A re-split reading must beat what was heard: a glued quantity word ("dolodo") costs a little,
 // other re-splits and joins more.
-const PENALTY = { '': 0, qty: 0.02, other: 0.05 };
+// A sound-spotted reading (parser/spot.js) and the heard text without the recognizer's punctuation cost nothing:
+// they are the same words, read by meaning instead of by commas.
+const PENALTY = { '': 0, plain: 0, spot: 0, qty: 0.02, other: 0.05 };
+// Punctuation from the recognizer means nothing ("Pan, D Extrap."): the same words without it.
+const unpunctuated = t => String(t).replace(/[,.;:!?।]+(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
 
 // Pick the best reading of one stretch of speech. alternatives: [{ transcript, confidence }] (best first).
 // Safety: a re-split is only tried when the text as heard did not already match every medicine surely,
@@ -118,14 +123,19 @@ export async function chooseReading(alternatives, opts) {
   alts.forEach((alt, k) => {
     // Browsers often give 0 for the confidence of later alternatives: fall back to their order.
     const confidence = alt.confidence > 0 ? alt.confidence : Math.max(0.5, 0.9 - 0.1 * k);
-    readings(alt.transcript, known).forEach((r, v) => {
-      const key = normalize(r.text);
-      if (seen.has(key)) return;
+    const push = (text, kind, variant, spots) => {
+      const key = normalize(text);
+      if (!text.trim() || seen.has(key)) return;
       seen.add(key);
-      candidates.push({ text: r.text.trim(), confidence, alt: k, kind: r.kind, variant: v > 0, segments: parseOrder(r.text), score: 0 });
-    });
+      candidates.push({ text: text.trim(), confidence, alt: k, kind, variant, spots: spots || [], segments: parseOrder(text), score: 0 });
+    };
+    readings(alt.transcript, known).forEach((r, v) => push(r.text, r.kind, v > 0));
+    push(unpunctuated(alt.transcript), 'plain', true);
+    const spot = o.lexicon ? spotReading(alt.transcript, o.lexicon) : null;
+    if (spot) push(spot.text, 'spot', true, spot.spots);
   });
-  const pack = (best, list) => ({ text: best.text, score: best.score,
+  // Interim (unfinished) text is the least sure: its alternatives come last.
+  const pack = (best, list) => ({ text: best.text, score: best.score, spots: best.spots || [],
     candidates: list.map(({ text, score, confidence, variant, kind }) => ({ text, score, confidence, variant, kind })) });
   if (candidates.length === 1 || !o.matchMany) return pack(Object.assign(candidates[0], { score: 1 }), candidates);
 

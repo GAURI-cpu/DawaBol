@@ -92,13 +92,13 @@ export function readSegment(tokens) {
   const nameOf = (w, k) => w === 'of' && k > 0 && isNameWord(kept[k - 1]) &&
     (k + 1 >= kept.length || isDigits(kept[k + 1]) || kept[k + 1] in NUMBER_WORDS || kept[k + 1] in UNIT_WORDS);
   const words = kept.filter((w, k) => (nameOf(w, k) || !FILLER_WORDS.has(w)) && w !== ',' && w !== ';' && w !== '.');
-  let qty = null, strength = '', unit = null;
+  let qty = null, strength = '', unit = null, unitWord = '';
   const name = [];
 
   words.forEach((w, i) => {
     const next = words[i + 1];
     if (w in UNIT_WORDS) {
-      if (!unit) unit = UNIT_WORDS[w];
+      if (!unit) { unit = UNIT_WORDS[w]; unitWord = w; }
     } else if (w in NUMBER_WORDS) {
       if (qty === null) qty = NUMBER_WORDS[w];               // first number word is the quantity
     } else if (NUMBER_VALUES[w] !== undefined) {
@@ -125,6 +125,7 @@ export function readSegment(tokens) {
     qtyMissing: qty === null,
     raw: all.join(' ')
   };
+  if (unitWord) seg.unitWord = unitWord;
   if (found) { seg.company = found.company.name; seg.maker = found.company.maker; }
   return seg;
 }
@@ -417,7 +418,11 @@ export function decide(candidates, segment) {
   if (!list.length) return { status: 'notfound', options: [] };
 
   if (list[0].learned) return { status: 'ok', item: list[0].item };
-  const good = list.filter(c => c.score >= MATCH_MIN);
+  // "teen goli" / "do patte" means tablets or capsules, "ek bottle" a syrup: an injection is never what was
+  // asked for when a medicine of the right kind matches as well.
+  const fits = formFits(segment);
+  let good = list.filter(c => c.score >= MATCH_MIN);
+  if (fits && good.some(c => fits(c.item))) good = good.filter(c => fits(c.item));
   if (!good.length) return { status: 'notfound', options: list.slice(0, 3).map(c => c.item) };
 
   const best = good[0];
@@ -443,10 +448,46 @@ export function decide(candidates, segment) {
   }
   // "dol": an exact match for a rare brand (Dol 80) that is also the start of one the shop sells or a
   // common counter brand (Dolo 650) — the chemist may have dropped a letter: ask, never pick silently.
-  const rival = good.find(c => c !== best && c.prefix && (c.prior || 0) > (best.prior || 0));
+  // The same goes for a common brand family ("crocin" is exactly the rare Crocin 1000mg, but starts Crocin Advance).
+  const rival = good.find(c => c !== best && c.prefix && ((c.prior || 0) > (best.prior || 0) ||
+    ((c.prior || 0) > 0 && (c.prior || 0) >= (best.prior || 0) && !segment?.strength && sameFirstWord(c.item, best.item))));
   if (rival) return { status: 'choose', unsure: true,
     options: [best, rival].concat(good.filter(c => c !== best && c !== rival)).slice(0, 3).map(c => c.item) };
   return sure(best) ? { status: 'ok', item: best.item } : unsure(best);
+}
+
+// The unit said tells the kind of medicine: strips / tablets -> tablet or capsule, bottle -> a liquid, tube -> a cream.
+const ORAL_UNITS = new Set(['patta', 'patte', 'patti', 'pattey', 'pata', 'strip', 'strips', 'tablet', 'tablets', 'tab', 'tabs', 'goli', 'goliyan', 'capsule', 'capsules']);
+const LIQUID_UNITS = new Set(['bottle', 'bottles', 'botal']);
+const TUBE_UNITS = new Set(['tube', 'tubes']);
+function formFits(segment) {
+  const u = segment && segment.unitWord;
+  if (!u) return null;
+  const form = it => String(it.form || '').toLowerCase();
+  if (ORAL_UNITS.has(u)) return it => !form(it) || form(it) === 'tablet' || form(it) === 'capsule';
+  if (LIQUID_UNITS.has(u)) return it => !form(it) || /syrup|suspension|drops|solution|liquid/.test(form(it));
+  if (TUBE_UNITS.has(u)) return it => !form(it) || /cream|gel|ointment|lotion/.test(form(it));
+  return null;
+}
+const firstWord = it => normalize(String(it.brand || it.name || '')).split(' ')[0];
+const sameFirstWord = (a, b) => firstWord(a) === firstWord(b);
+
+// decide() for a medicine whose name was spotted by sound (parser/spot.js). A brand heard only roughly
+// ("pandey" for Pan-D, score < 1) is added without a question only when the shop itself stocks or sells it
+// (tier 0) and the sound was close (>= 0.85); otherwise the best guess is asked first ("Pan-D — yahi?"),
+// with what the heard words match themselves (heardCandidates) as the other options.
+export function decideSpoken(candidates, segment, heardCandidates) {
+  const d = decide(candidates, segment);
+  const spot = segment && segment.spot;
+  if (!spot || spot.alias || spot.score >= 1 || d.status !== 'ok') return d;
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (list[0] && list[0].learned) return d;
+  if (spot.tier === 0 && spot.score >= 0.85) return d;
+  const others = list.concat(heardCandidates || []).filter(c => c.score >= MATCH_MIN && c.item.id !== d.item.id)
+    .sort((a, b) => rankOf(b) - rankOf(a)).map(c => c.item);
+  const options = [d.item];
+  for (const it of others) if (options.length < 3 && !options.some(o => o.id === it.id)) options.push(it);
+  return { status: 'choose', unsure: true, options };
 }
 
 // How sure one spoken medicine's match is, 0..1 (used to compare readings of the same speech).

@@ -25,6 +25,7 @@ export const micCtl = SpeechRec ? Mic.createMic({
   SpeechRec,
   settings: () => ({ mode: micMode(), silenceMs: Number(pref('micSilence', '10')) * 1000, limitMs: Number(pref('micLimit', '60')) * 1000 }),
   lang: () => (getSpeechLang()),
+  streamMs: 700,   // fast counter speech: each finished phrase is billed while the mic stays on
   beforeStart: () => stopSpeaking(),   // never talk over the chemist; nothing queued is said afterwards
   onLive: text => (ui.micTest ? ui.micTest.live(text) : showHeard(text)),
   onState: st => {

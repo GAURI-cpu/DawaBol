@@ -335,4 +335,23 @@ function knownBrandWords() {
   return [...words].sort();
 }
 
-module.exports = { catalogueMatchIndex, getItem, hasItem, indexOf, buildMatchIndex, addToMatchIndex, match, searchStock, matchListName, spokenBrand, knownBrandWords };
+// The lexicon for sound-based brand spotting in the app (public/js/parser/spot.js), in priority order:
+//   tier 0  brands this shop received / sells most (its own medicines too), tier 1  common counter brands,
+//   aliases the phonetic keys of names this shop taught ("pandey" after the chemist picked Pan-D once).
+function spotLexicon() {
+  const sets = shopSets();
+  const brands = new Map();
+  const add = (name, tier) => {
+    const say = brandWords(spokenBrand(name));
+    if (!say || !/[a-z]{2}/.test(say)) return;
+    if (!brands.has(say) || brands.get(say) > tier) brands.set(say, tier);
+  };
+  for (const id of new Set([...sets.stocked, ...sets.top])) { const i = indexOf(id); if (i !== undefined) add(store.db.stock[i].brand, 0); }
+  const ix = matchIx();
+  for (const i of ix.ext.indexById.values()) add(store.db.stock[i].brand, 0);   // medicines the shop added itself
+  for (const entries of commonBrands().values()) entries.forEach(e => add(e.join(' '), 1));
+  const aliases = Object.keys(store.db.aliases || {}).map(k => k.split('|')[0]).filter(k => k.length >= 3);
+  return { brands: [...brands].map(([say, tier]) => ({ say, tier })), aliases: [...new Set(aliases)] };
+}
+
+module.exports = { spotLexicon, catalogueMatchIndex, getItem, hasItem, indexOf, buildMatchIndex, addToMatchIndex, match, searchStock, matchListName, spokenBrand, knownBrandWords };

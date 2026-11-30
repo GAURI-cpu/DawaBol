@@ -21,4 +21,5 @@ export { parseSheetRow, parseExpiry, detectSheetCommand } from './sheet.js';
 export { routeCommand, helpGroups, createConfirm, shareLink, VOICE_COMMANDS, ARG_COMMANDS } from './commands.js';
 export { parseInvoice, normalizeExpiry, readAmount, rowsTotal, totalsMatch, linesFromPdfItems, linesFromOcr } from './invoice.js';
 export { respell, chooseReading, scoreReading, readingDecisions } from './reading.js';
-export { matchConfidence, rankOf, SURE_MATCH, MATCH_MIN, MIN_NAME_LETTERS } from './order.js';
+export { matchConfidence, rankOf, decideSpoken, SURE_MATCH, MATCH_MIN, MIN_NAME_LETTERS } from './order.js';
+export { spotReading, buildLexicon, cleanWords, spotFor, sayOf } from './spot.js';

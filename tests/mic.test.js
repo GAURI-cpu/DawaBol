@@ -193,5 +193,54 @@ test('speech alternatives: up to 5 asked for, every final result\'s alternatives
     [{ transcript: 'pan d', confidence: 1 }]]]], 'text + alternatives');
 });
 
+// Streaming (the app passes streamMs: 700): each finished phrase is handled while the mic stays on.
+function streamSetup() {
+  const clock = fakeClock();
+  const { FakeRec, made } = fakeRecognition();
+  const texts = [], errors = [];
+  const mic = M.createMic({ SpeechRec: FakeRec, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    settings: () => ({}), lang: () => 'hi-IN', streamMs: 700, onText: t => texts.push(t), onError: c => errors.push(c) });
+  return { mic, clock, made, texts, errors };
+}
+
+test('streaming: a finished phrase is handled 0.7 s after it arrives, while the mic stays on; the rest on stop', () => {
+  const { mic, clock, made, texts, errors } = streamSetup();
+  mic.press();
+  made[0].say([['dolo 650 do patte', true]]);
+  clock.tick(500);
+  eq(texts, [], 'not before 0.7 s of quiet');
+  clock.tick(300);
+  eq([texts, mic.isOn()], [['dolo 650 do patte'], true], 'sent, still listening');
+  made[0].say([['dolo 650 do patte', true], ['pan d ek strip', true], ['azithral 500', false]]);
+  clock.tick(2000);
+  eq(texts, ['dolo 650 do patte'], 'waits while words are unfinished (one breath stays together)');
+  made[0].say([['dolo 650 do patte', true], ['pan d ek strip', true], ['azithral 500 teen goli', true]]);
+  clock.tick(700);
+  eq(texts, ['dolo 650 do patte', 'pan d ek strip azithral 500 teen goli'], 'only the new words, once');
+  mic.press();
+  eq([texts.length, errors], [2, []], 'stop: nothing left, and no "no-speech"');
+});
+
+test('streaming: a final that grows (Android repeats earlier text) sends only the new words', () => {
+  const { mic, clock, made, texts } = streamSetup();
+  mic.press();
+  made[0].say([['dolo do patte', true]]);
+  clock.tick(700);
+  made[0].say([['dolo do patte pan d ek strip', true]]);
+  clock.tick(700);
+  eq(texts, ['dolo do patte', 'pan d ek strip']);
+  mic.press();
+  eq(texts.length, 2, 'nothing again on stop');
+});
+
+test('streaming: unfinished words when the chemist stops are still handed over', () => {
+  const { mic, clock, made, texts } = streamSetup();
+  mic.press();
+  made[0].say([['dolo do patte', true], ['pan d', false]]);
+  clock.tick(300);
+  mic.press();
+  eq(texts, ['dolo do patte pan d']);
+});
+
 console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`);
 process.exit(failed ? 1 : 0);

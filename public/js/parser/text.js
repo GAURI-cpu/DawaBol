@@ -36,6 +36,31 @@ export const UNIT_WORDS = {};
 ['tablet', 'tablets', 'tab', 'tabs', 'goli', 'goliyan', 'capsule', 'capsules']
   .forEach(w => { UNIT_WORDS[w] = 'tab'; });
 
+// Misheard quantity / unit words, fixed in normalize(): fast speech glues "ek strip" into "extrap" and turns
+// "strip" into "strap". These are never medicine names. (Read with the order by parser/spot.js too.)
+export const WORD_FIXES = {
+  extrap: 'ek strip', extrip: 'ek strip', ekstrip: 'ek strip', ekstrap: 'ek strip', ekstrips: 'ek strip', xtrip: 'ek strip',
+  xstrip: 'ek strip', exstrip: 'ek strip', estrip: 'ek strip', extrips: 'ek strip', ekpatta: 'ek patta', dopatte: 'do patte',
+  dopatta: 'do patta', teenpatte: 'teen patte', ekgoli: 'ek goli', dogoli: 'do goli', teengoli: 'teen goli',
+  strap: 'strip', straps: 'strip', strep: 'strip', streep: 'strip', istrip: 'strip', isstrip: 'strip', stripe: 'strip', stripes: 'strip',
+  pate: 'patte', patey: 'patte', patty: 'patte', pattay: 'patte', pathe: 'patte', patthe: 'patte', pataa: 'patta',
+  goliya: 'goli', goliyaan: 'goli', golee: 'goli', golia: 'goli', tablate: 'tablet', tablit: 'tablet',
+  sheeshi: 'bottle', shishi: 'bottle', sheesi: 'bottle', shisi: 'bottle', botel: 'bottle', bottal: 'bottle', dibbi: 'dabba', daba: 'dabba'
+};
+// Two heard words that are one quantity + unit ("x trip" = "ek strip").
+export const PAIR_FIXES = { 'x trip': 'ek strip', 'x strip': 'ek strip', 'ex trip': 'ek strip', 'ek trip': 'ek strip', 'ex strip': 'ek strip',
+  'eks trip': 'ek strip', 'eck strip': 'ek strip' };
+function fixWords(words) {
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    const pair = PAIR_FIXES[words[i] + ' ' + words[i + 1]];
+    if (pair) { out.push(...pair.split(' ')); i++; continue; }
+    const fix = Object.prototype.hasOwnProperty.call(WORD_FIXES, words[i]) ? WORD_FIXES[words[i]] : null;
+    if (fix) out.push(...fix.split(' ')); else out.push(words[i]);
+  }
+  return out;
+}
+
 // Polite or linking words that carry no meaning for the bill.
 // (vala/vali/chahie are how Devanagari वाला/वाली/चाहिए come out after transliteration.)
 export const FILLER_WORDS = new Set(['ka', 'ki', 'ke', 'de', 'dena', 'dedo', 'dijiye', 'chahiye', 'chahie',
@@ -232,7 +257,7 @@ export function normalize(text) {
   t = t.replace(/\.(?!\d)|(?<!\d)\./g, ' . ');              // a full stop, but not 0.5
   t = t.replace(/([,;])/g, ' $1 ');
   t = t.replace(/\s+/g, ' ').trim();
-  return numbersToDigits(splitGluedSuffixes(t.split(' '))).join(' ');   // "six fifty" -> 650
+  return numbersToDigits(fixWords(splitGluedSuffixes(t.split(' ')))).join(' ');   // "extrap" -> "ek strip", "six fifty" -> 650
 }
 
 // "siplawala" -> "sipla wala", "ciplaka" -> "cipla ka", "sunwali" -> "sun wali".

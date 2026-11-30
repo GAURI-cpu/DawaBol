@@ -407,7 +407,7 @@ test('parse("Azithromycin 500 siplawala ek patta") -> azithromycin 500, company 
   eq(P.isSaltName(s[0].spokenName, ['azithromycin', 'paracetamol']), 'azithromycin', 'salt');
 });
 test('parse("Dolo 650 do patta") is unchanged (no company)', () =>
-  eq(P.parse('Dolo 650 do patta'), [{ spokenName: 'dolo', strength: '650', qty: 2, unit: 'pack', qtyMissing: false, raw: 'dolo 650 do patta' }]));
+  eq(P.parse('Dolo 650 do patta'), [{ spokenName: 'dolo', strength: '650', qty: 2, unit: 'pack', qtyMissing: false, raw: 'dolo 650 do patta', unitWord: 'patta' }]));
 test('parse: a brand close to a company name is not cut ("Ciplar ek patta", "Olkem 500 do patta")', () => {
   seg(P.parse('Ciplar ek patta')[0], { spokenName: 'ciplar', qty: 1 });
   seg(P.parse('Olkem 500 do patta')[0], { spokenName: 'olkem', strength: '500', qty: 2 });

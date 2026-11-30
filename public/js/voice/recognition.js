@@ -6,6 +6,11 @@
  *   - after a hard limit (default 60 s on; setting 30 / 60 / 90 s),
  *   - when the browser ends the session on its own (it is NOT restarted),
  *   - when the app goes to the background or a dialog opens (the app calls stop()).
+ * Streaming (env.streamMs > 0, the app uses 700 ms): while the mic stays on, every finished phrase is handed to
+ * onText() as soon as the recognizer has been quiet for streamMs with nothing unfinished pending, so a fast
+ * "dolo 650 do patte pan d ek strip azithral 500 teen goli" is billed while the chemist keeps talking and words
+ * said in one breath stay together. Only the words not handed over yet go out; on stop, the rest (with any
+ * unfinished words) follows. Without streaming:
  * When it stops, everything heard is handed to onText() exactly once per session: each session has its own id,
  * late or repeated onresult / onend events of a finished session are ignored, and a final text identical to
  * the one handed over less than 2 s ago is dropped (some browsers end a session twice).
@@ -47,20 +52,55 @@ function createMic(env) {
   const textOf = s => (s.finals.join(' ') + s.interim).trim();
   function clearTimers() { clearT(silenceTimer); clearT(limitTimer); silenceTimer = limitTimer = null; }
 
-  // Hand the text to the app once per session (on stop, or when the browser ends it).
+  // The words not handed over yet: { text, alts } (finals after the ones already sent, plus unfinished words).
+  function unsent(s, withInterim) {
+    const all = s.finals.join(' ').trim();
+    let text, alts;
+    const sentPart = s.finals.slice(0, s.sentCount).join(' ').trim();
+    if (!s.sentText || sentPart.toLowerCase() === s.sentText.toLowerCase()) {
+      text = s.finals.slice(s.sentCount).join(' ').trim();
+      alts = s.alts.slice(s.sentCount);
+    } else if (all.toLowerCase().startsWith(s.sentText.toLowerCase())) {
+      // A final already sent grew (some Android builds repeat earlier text): only the new words go.
+      text = all.slice(s.sentText.length).trim();
+      alts = text ? [[{ transcript: text, confidence: 1 }]] : [];
+    } else { text = ''; alts = []; }
+    if (withInterim && s.interim.trim()) {
+      text = (text + ' ' + s.interim.trim()).trim();
+      alts = alts.concat([[{ transcript: s.interim.trim(), confidence: 1 }]]);
+    }
+    return { text, alts };
+  }
+  function markSent(s) { s.sentCount = s.finals.length; s.sentText = s.finals.join(' ').trim(); }
+
+  // Hand words to the app. Every final result's alternatives ([{ transcript, confidence }], best first); unfinished words last.
+  function emit(text, alts) {
+    const key = text.toLowerCase().replace(/\s+/g, ' ');
+    if (key === lastDelivered.text && now() - lastDelivered.at < REPEAT_MS) return;
+    lastDelivered = { text: key, at: now() };
+    if (env.onText) env.onText(text, alts);
+  }
+
+  // Streaming: send the finished phrases now (the mic stays on).
+  function flush(s) {
+    clearT(s.streamTimer);
+    s.streamTimer = null;
+    if (s.delivered || s.interim.trim()) return;
+    const { text, alts } = unsent(s, false);
+    markSent(s);
+    if (text) { s.sentAny = true; emit(text, alts); }
+  }
+
+  // Hand the rest of the text to the app once per session (on stop, or when the browser ends it).
   function deliver(s) {
     if (!s || s.delivered) return;
     s.delivered = true;
+    clearT(s.streamTimer);
     if (s.error && s.error !== 'aborted') { if (env.onError) env.onError(s.error); return; }
-    const text = textOf(s);
-    const key = text.toLowerCase().replace(/\s+/g, ' ');
-    if (text && key === lastDelivered.text && now() - lastDelivered.at < REPEAT_MS) return;
-    if (text) lastDelivered = { text: key, at: now() };
-    // Every final result's alternatives ([{ transcript, confidence }], best first); unfinished words last.
-    const alts = s.alts.slice();
-    if (s.interim.trim()) alts.push([{ transcript: s.interim.trim(), confidence: 1 }]);
-    if (text && env.onText) env.onText(text, alts);
-    else if (!text && env.onError && s.reason !== 'cancel') env.onError('no-speech');
+    const { text, alts } = unsent(s, true);
+    markSent(s);
+    if (text) emit(text, alts);
+    else if (!s.sentAny && env.onError && s.reason !== 'cancel') env.onError('no-speech');
   }
 
   function armSilence(s) {
@@ -71,7 +111,8 @@ function createMic(env) {
   function start() {
     if (on || !env.SpeechRec) return false;
     if (env.beforeStart) env.beforeStart();
-    const s = { id: nextSessionId++, finals: [], alts: [], interim: '', error: null, delivered: false, startedAt: now(), lastSpeechAt: now(), reason: '' };
+    const s = { id: nextSessionId++, finals: [], alts: [], interim: '', error: null, delivered: false, startedAt: now(), lastSpeechAt: now(), reason: '',
+      sentCount: 0, sentText: '', sentAny: false, streamTimer: null };
     const r = new env.SpeechRec();
     r.lang = env.lang ? env.lang() : 'hi-IN';
     r.continuous = true;
@@ -99,6 +140,12 @@ function createMic(env) {
       s.lastSpeechAt = now();
       if (on && session === s) armSilence(s);   // silence is counted from the last recognised speech
       if (env.onLive) env.onLive(textOf(s));
+      // Streaming: once the recognizer is quiet for streamMs with nothing unfinished, send the new phrases.
+      const streamMs = env.streamMs || 0;
+      if (streamMs > 0 && on && session === s) {
+        clearT(s.streamTimer);
+        s.streamTimer = s.interim.trim() || !unsent(s, false).text ? null : setT(() => flush(s), streamMs);
+      }
     };
     r.onerror = e => { if (!s.delivered) s.error = e && e.error; };
     r.onend = () => {

@@ -19,6 +19,7 @@ import { showToast } from '../../ui/components/index.js';
 import { displayName, money, round2, shortName } from '../../ui/format.js';
 import { confirmCtl } from '../../voice/commands.js';
 import { say, secret } from '../../voice/reply.js';
+import { takeSpots } from '../../voice/reading.js';
 
 /* ================================================================ *
  * Matching spoken medicines
@@ -43,7 +44,14 @@ export async function applyMatch(segment, candidates, saltNames) {
     if (salt && salt.score >= 0.8 && salt.score >= brandScore) return askSalt(segment, salt.name);
   }
   if (!candidates) return;
-  let d = P.decide(candidates, segment);
+  // A brand spotted only roughly by sound ("pandey" -> Pan-D): ask unless the shop stocks it; the words as
+  // heard are matched too, so their own best medicine is one of the options.
+  let heardCandidates = null;
+  const spot = segment.spot;
+  if (spot && !spot.alias && spot.score < 1 && spot.heard && P.normalize(spot.heard) !== segment.spokenName) {
+    heardCandidates = await fetchMatch({ spokenName: spot.heard, strength: segment.strength });
+  }
+  let d = P.decideSpoken(candidates, segment, heardCandidates);
 
   // A tie where exactly one option is already on this bill: the chemist means that one.
   if (d.status === 'choose') {
@@ -68,6 +76,8 @@ export async function applyMatch(segment, candidates, saltNames) {
 export async function addSegments(segments) {
   state.focus = 'bill';
   state.step = 'bill';          // new medicines: show them on the Bill step
+  const spots = takeSpots();
+  for (const sg of segments) { const sp = P.spotFor(sg, spots); if (sp) sg.spot = sp; }
   const [results, saltNames] = await Promise.all([
     Promise.all(segments.map(sg => (sg.spokenName && !sg.needName ? fetchMatch(sg) : null))), loadSaltNames()]);
   for (let i = 0; i < segments.length; i++) {
