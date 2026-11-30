@@ -3,6 +3,8 @@
  * Shared by the browser and Node (server, tests, benchmark). No dependencies.
  */
 import { companyByKey, phon } from './fuzzy.js';
+import { HINDI_0_99, HINDI_FRACTIONS, HINDI_HALVES, HINDI_MULTIPLIERS, HINDI_POINT, LATIN_FRACTIONS, LATIN_HALVES, LATIN_MULTIPLIERS,
+  LATIN_POINT, LATIN_ZERO } from './numbers.js';
 
 /* ---------------------------------------------------------------- *
  * Word lists
@@ -45,6 +47,9 @@ export const WORD_FIXES = {
   strap: 'strip', straps: 'strip', strep: 'strip', streep: 'strip', istrip: 'strip', isstrip: 'strip', stripe: 'strip', stripes: 'strip',
   pate: 'patte', patey: 'patte', patty: 'patte', pattay: 'patte', pathe: 'patte', patthe: 'patte', pataa: 'patta',
   goliya: 'goli', goliyaan: 'goli', golee: 'goli', golia: 'goli', tablate: 'tablet', tablit: 'tablet',
+  // Devanagari units as transliterated: पत्तों, टैबलेट, टेबलेट, स्ट्रिप्स, कैप्सूल, गोलियाँ
+  patton: 'patte', patto: 'patte', pattom: 'patte', taiblet: 'tablet', taiblets: 'tablet', teblet: 'tablet', tebalet: 'tablet',
+  taibalet: 'tablet', kaipsul: 'capsule', kaipsool: 'capsule', kepsul: 'capsule', goliyon: 'goli',
   sheeshi: 'bottle', shishi: 'bottle', sheesi: 'bottle', shisi: 'bottle', botel: 'bottle', bottal: 'bottle', dibbi: 'dabba', daba: 'dabba'
 };
 // Two heard words that are one quantity + unit ("x trip" = "ek strip").
@@ -246,8 +251,12 @@ export function transliterate(text) {
 // "650mg" -> "650", hyphens -> spaces, and only , . ; kept as punctuation.
 export function normalize(text) {
   let t = String(text == null ? '' : text);
-  if (hasDevanagari(t)) t = transliterate(t);
+  const deva = hasDevanagari(t);
+  if (deva) t = transliterate(t);
   t = t.toLowerCase();
+  // "एमजी" / "एम जी" / "मिलीग्राम" / "मि.ग्रा." -> mg, "एमएल" / "मिलीलीटर" -> ml (Devanagari units, transliterated).
+  t = t.replace(/\b(?:em\s?ji|emaji|em\s?jee|mili\s?gra+m|mili\s?gram|milligra+m|mi\s*\.?\s*gra\s*\.?)(?=\s|$|[,.;])/g, 'mg')
+       .replace(/\b(?:em\s?el|emal|mili\s?li+tar|mili\s?litre|mi\s*\.?\s*li\s*\.?)(?=\s|$|[,.;])/g, 'ml');
   t = t.replace(/[-–—_/]/g, ' ');                           // Pan-D -> pan d
   t = t.replace(/([a-z])(\d)/g, '$1 $2')                    // dolo650 -> dolo 650
        .replace(/(\d)([a-z])/g, '$1 $2');                   // 2strip -> 2 strip
@@ -278,39 +287,98 @@ export function splitGluedSuffixes(words) {
  * Spoken numbers -> digits
  * ---------------------------------------------------------------- */
 
-// Read a spoken number that starts at words[start]. Understands
-//   "six hundred fifty", "chhe sau pachaas" (600 + 50), "six fifty", "one twenty" (6|50, 1|20),
-//   "six twenty five" (6|25), "twenty five" (20 + 5), "ek hazaar".
-// Stops before a small number word (under 20) that is followed by a unit ("... do patta"):
-// that one is the quantity. "paanch sau goli" and "ek sau bees goli" stay whole (500, 120).
-// Returns { value, end, used } (end = index after the phrase, used = number words read) or null.
-export function readNumberPhrase(words, start) {
-  let total = 0, current = 0, used = 0, i = start, lastWasMultiplier = false;
+// Read a spoken number that starts at words[start] — any number, Hindi or English or both:
+//   "chhah sau pachas" / "six hundred fifty" / "six fifty" / "six sau fifty" / "6 sau 50" -> 650,
+//   "ek hazaar do sau pachas" -> 1250, "do lakh" -> 200000, "chhah pachchis" / "six twenty five" -> 625,
+//   "sadhe chhah sau" -> 650 (6.5 × 100), "sava sau" -> 125, "paune do" -> 1.75, "dedh sau" -> 150, "dhai" -> 2.5,
+//   "zero point paanch" / "do dashamlav paanch" -> 0.5 / 2.5.
+// opts.loose (parseNumber): the whole phrase is one number. Otherwise (an order) the quantity rules apply:
+// it stops before a small number word followed by a unit ("... do patta" — that is the quantity), and a Hindi
+// quantity word at the very end is the quantity ("Susten do sau ek" -> 200, qty 1).
+// Returns { value, end, used } (end = index after the phrase, used = words read) or null.
+export function readNumberPhrase(words, start, opts) {
+  const loose = !!(opts && opts.loose);
+  let total = 0, current = 0, used = 0, i = start, lastWasMultiplier = false, frac = null, numbers = 0;
+  const valueAt = k => {
+    const w = words[k];
+    if (w === undefined) return undefined;
+    if (NUMBER_VALUES[w] !== undefined && !(w in NUMBER_MULTIPLIERS)) return NUMBER_VALUES[w];
+    if (w in NUMBER_HALVES) return NUMBER_HALVES[w];
+    if (loose && HALF_WORDS.has(w)) return 0.5;                 // "aadha" alone (in an order it is a quantity word)
+    // Digits inside a spoken number: "6 sau 50" (a digit before a multiplier, or after one).
+    if (isDigits(w) && (loose ? true : (words[k + 1] in NUMBER_MULTIPLIERS || (lastWasMultiplier && parseFloat(w) < 100)))) return parseFloat(w);
+    return undefined;
+  };
   while (i < words.length) {
     const w = words[i];
     // "six hundred and fifty"
-    if ((w === 'and' || w === 'aur') && used && lastWasMultiplier && NUMBER_VALUES[words[i + 1]] !== undefined) { i++; continue; }
-    const v = NUMBER_VALUES[w];
-    if (v === undefined) break;
-    if (used > 0 && v < 20 && words[i + 1] in UNIT_WORDS) break;  // "do" in "... do patta" is the quantity
-    // "Susten do sau ek", "Diocef do sau pachaas ek": a Hindi quantity word after a number, at the end
-    // of the order, is the quantity (200 / 250, qty 1). English "twenty one" stays 21.
-    if (used > 0 && HINDI_QTY_WORDS.has(w) && (i + 1 >= words.length || /^[,.;]$/.test(words[i + 1]))) break;
-    if (used === 0 && (w === 'saath' || w === 'sath')) break;    // alone, saath/साथ means "with"
-    if (v === 100) { current = (current || 1) * 100; lastWasMultiplier = true; }
-    else if (v === 1000) { total += (current || 1) * 1000; current = 0; lastWasMultiplier = true; }
-    else {
-      lastWasMultiplier = false;
-      if (current === 0) current = v;
-      else if (current < 10 && v >= 10) current = current * 100 + v;                // six | fifty -> 650
-      else if (current % 100 === 0 && v < 100) current += v;                          // 600 + 50
-      else if (current % 10 === 0 && current % 100 !== 0 && v < 10) current += v;     // 20 + 5, 620 + 5
-      else break;                                                                     // "do teen": two numbers
+    if ((w === 'and' || w === 'aur') && used && lastWasMultiplier && valueAt(i + 1) !== undefined) { i++; continue; }
+    // "sadhe / sava / paune" before a number or a multiplier
+    if (w in NUMBER_FRACTIONS && frac === null && (valueAt(i + 1) !== undefined || words[i + 1] in NUMBER_MULTIPLIERS)) {
+      if (current && !lastWasMultiplier) break;
+      frac = NUMBER_FRACTIONS[w]; used++; i++; continue;
     }
-    used++;
-    i++;
+    // "point / dashamlav" and single digits after it
+    if (NUMBER_POINT.has(w) && numbers > 0) {
+      let k = i + 1, digits = '';
+      while (k < words.length) {
+        const d = isDigits(words[k]) && /^\d+$/.test(words[k]) ? words[k] : (NUMBER_VALUES[words[k]] !== undefined && NUMBER_VALUES[words[k]] < 10 && Number.isInteger(NUMBER_VALUES[words[k]]) ? String(NUMBER_VALUES[words[k]]) : null);
+        if (d === null) break;
+        digits += d; k++;
+      }
+      if (!digits) break;
+      current += parseFloat('0.' + digits);
+      used += k - i; i = k;
+      break;
+    }
+    if (w in NUMBER_MULTIPLIERS) {
+      const m = NUMBER_MULTIPLIERS[w];
+      let base = current || 1;
+      if (frac !== null) { base = (current || 1) + frac; frac = null; }
+      if (m === 100) current = base * 100;                       // "chhah sau" -> 600, "sadhe chhah sau" -> 650
+      else { total += base * m; current = 0; }
+      lastWasMultiplier = true; used++; i++;
+      continue;
+    }
+    const v = valueAt(i);
+    if (v === undefined) break;
+    if (!loose) {
+      if (used > 0 && v < 20 && words[i + 1] in UNIT_WORDS) break;   // "do" in "... do patta" is the quantity
+      // "Susten do sau ek", "Diocef do sau pachaas ek": a Hindi quantity word after a number, at the end
+      // of the order, is the quantity (200 / 250, qty 1). English "twenty one" stays 21.
+      if (used > 0 && HINDI_QTY_WORDS.has(w) && (i + 1 >= words.length || /^[,.;]$/.test(words[i + 1]))) break;
+      if (used === 0 && (w === 'saath' || w === 'sath')) break;    // alone, saath/साथ means "with"
+    }
+    let val = v;
+    if (frac !== null) { val = v + frac; frac = null; }
+    if (current === 0) {
+      if (numbers > 0 && !lastWasMultiplier) break;              // "shunya ek": two numbers
+      current = val;
+    }
+    else if (current < 10 && val >= 10 && val < 100 && !lastWasMultiplier) current = current * 100 + val;  // six | fifty -> 650
+    else if (current % 100 === 0 && val < 100) current += val;                               // 600 + 50
+    else if (current % 10 === 0 && current % 100 !== 0 && val < 10 && Number.isInteger(val)) current += val;  // 20 + 5, 620 + 5
+    else break;                                                                              // "do teen": two numbers
+    lastWasMultiplier = false;
+    numbers++; used++; i++;
   }
-  return used ? { value: total + current, end: i, used } : null;
+  if (frac !== null) { used--; i--; }                              // a fraction word with nothing after it
+  if (!used) return null;
+  return { value: Math.round((total + current) * 1000) / 1000, end: i, used };
+}
+
+// The number a whole text says ("छह सौ पचास" -> 650, "साढ़े तीन" -> 3.5, "६५०" -> 650), or null.
+export function parseNumber(text) {
+  const words = normalizeWords(text);
+  if (words.length === 1 && isDigits(words[0])) return parseFloat(words[0]);
+  const phrase = readNumberPhrase(words, 0, { loose: true });
+  return phrase && phrase.end === words.length ? phrase.value : null;
+}
+// Words of a text for number reading: lowercase Latin, no punctuation, numbers left as words.
+function normalizeWords(text) {
+  let t = String(text == null ? '' : text);
+  if (hasDevanagari(t)) t = transliterate(t);
+  return t.toLowerCase().replace(/[^a-z0-9.\s]/g, ' ').replace(/\.(?!\d)/g, ' ').split(/\s+/).filter(Boolean);
 }
 
 // Replace spoken number phrases with digits, but only where they are clearly a number
@@ -366,3 +434,27 @@ export function numberValue(w) {
   if (isDigits(w)) return parseFloat(w);
   return w in NUMBER_WORDS ? NUMBER_WORDS[w] : null;
 }
+
+/* ---------------------------------------------------------------- *
+ * Every Hindi number word (parser/numbers.js), as transliterate() writes it, plus Hinglish romanizations
+ * ---------------------------------------------------------------- */
+
+// Multipliers, fractions said before a number, fractional numbers and the decimal point, by their Latin form.
+export const NUMBER_MULTIPLIERS = Object.assign({}, LATIN_MULTIPLIERS);
+export const NUMBER_FRACTIONS = Object.assign({}, LATIN_FRACTIONS);
+export const NUMBER_HALVES = Object.assign({}, LATIN_HALVES);
+export const NUMBER_POINT = new Set(LATIN_POINT);
+const HALF_WORDS = new Set(['aadha', 'adha', 'adhi', 'adhe', 'aadhi', 'aadhe', 'half']);
+(function addHindiNumbers() {
+  const add = (map, dev, v) => { const w = transliterateWord(dev.normalize('NFC')); if (w && map[w] === undefined) map[w] = v; };
+  HINDI_0_99.forEach((spellings, n) => spellings.forEach(dev => add(NUMBER_VALUES, dev, n)));
+  Object.entries(LATIN_ZERO).forEach(([w, v]) => { if (NUMBER_VALUES[w] === undefined) NUMBER_VALUES[w] = v; });
+  HINDI_MULTIPLIERS.forEach(([dev, v]) => add(NUMBER_MULTIPLIERS, dev, v));
+  HINDI_FRACTIONS.forEach(([dev, v]) => add(NUMBER_FRACTIONS, dev, v));
+  HINDI_HALVES.forEach(([dev, v]) => add(NUMBER_HALVES, dev, v));
+  HINDI_POINT.forEach(dev => NUMBER_POINT.add(transliterateWord(dev.normalize('NFC'))));
+  // Multipliers count as numbers for "is this a name word?" (sau, hazaar, lakh).
+  Object.entries(NUMBER_MULTIPLIERS).forEach(([w, v]) => { if (NUMBER_VALUES[w] === undefined) NUMBER_VALUES[w] = v; });
+  // aadha / dedh / dhai are quantities, never part of a name either (but not single number values in orders).
+  delete NUMBER_HALVES.aadha; delete NUMBER_HALVES.adha; delete NUMBER_HALVES.adhi; delete NUMBER_HALVES.adhe;
+})();

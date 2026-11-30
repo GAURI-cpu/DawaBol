@@ -153,6 +153,8 @@ export function buildLexicon(src) {
 // The best lexicon entry for a phonetic key: { entry, score } or null.
 // Short keys (3 letters, or a 3-letter brand) must match exactly: "pan" is never "pen".
 // The tier breaks ties: the shop's own stock before common brands; a taught alias before both.
+const vowelFold = k => k.replace(/u/g, 'o').replace(/e/g, 'i');
+
 export function lookup(lex, key) {
   if (!lex || !key || key.length < 3) return null;
   let best = null;
@@ -160,6 +162,9 @@ export function lookup(lex, key) {
   for (const e of lex.byFirst.get(key[0]) || []) {
     const short = e.key.length <= 3 || key.length <= 3;
     let score = short ? (e.key === key ? 1 : 0) : similarity(key, e.key);
+    // Hindi spellings blur o / u and e / i ("डोलू" for Dolo): the same consonants with
+    // those vowels folded count as close (0.95, so a brand the shop does not stock is still asked about).
+    if (score < 0.95 && !short && e.key !== key && vowelFold(e.key) === vowelFold(key)) score = 0.95;
     // A heard word that only starts like a longer brand ("pan" in "pantop") is not that brand.
     if (!short && e.key.length > key.length + 2) score = Math.min(score, 0.75);
     if (score < 0.8) continue;

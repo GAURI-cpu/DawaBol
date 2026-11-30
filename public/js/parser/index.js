@@ -11,7 +11,8 @@
  *   // -> [{ spokenName: 'dolo', strength: '650', qty: 2, unit: 'pack', ... },
  *   //     { spokenName: 'pan d', strength: '',  qty: 1, unit: 'pack', ... }]
  */
-export { normalize, transliterate } from './text.js';
+export { normalize, transliterate, parseNumber } from './text.js';
+export { hindiWords, englishWords } from './numbers.js';
 export { split, splitPieces, parseOrder, readSegment, parse, readDosage, detectDoseFor, detectDiscount, detectPayment, detectDoctor,
   detectCommand, decide, pickOption } from './order.js';
 export { detectCustomer, detectRepeat, detectQuery, detectStockIn, detectNewItem } from './shop.js';

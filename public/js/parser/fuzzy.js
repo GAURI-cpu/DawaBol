@@ -8,13 +8,14 @@ import { COMPANIES, FILLER_WORDS, NUMBER_VALUES, UNIT_WORDS, isDigits, normalize
  * Salt names (ingredients) — "parasitamol 650" means the salt, not a brand
  * ---------------------------------------------------------------- */
 
-// Phonetic key, the same rules the server uses for brand matching (ph->f, z->j, c->s/k ...).
+// Phonetic key, the same rules the server uses for brand matching (ph->f, z->j, c->s/k, au->o ...).
+// ("au" sounds "o" in brands — Augmentin — and Devanagari writes it so: ऑगमेंटिन -> "ogmentin".)
 export function phon(s) {
   let t = String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   t = t.replace(/ph/g, 'f').replace(/z/g, 'j').replace(/w/g, 'v').replace(/ck/g, 'k')
        .replace(/q/g, 'k').replace(/x/g, 'ks').replace(/th/g, 't').replace(/dh/g, 'd')
        .replace(/sh/g, 's').replace(/kh/g, 'k').replace(/ai/g, 'a').replace(/ee/g, 'i')
-       .replace(/oo/g, 'u').replace(/aa/g, 'a').replace(/y/g, 'i')
+       .replace(/oo/g, 'u').replace(/aa/g, 'a').replace(/au/g, 'o').replace(/y/g, 'i')
        .replace(/c(?=[ei])/g, 's').replace(/c/g, 'k');
   return t.replace(/(.)\1+/g, '$1');
 }
