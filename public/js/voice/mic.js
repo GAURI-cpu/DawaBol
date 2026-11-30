@@ -10,6 +10,7 @@
  * recognition.start() and the keyboard focus both run synchronously inside the tap, or phones block them.
  */
 import * as Mic from './recognition.js';
+import { debugLog, setupDebugPanel } from './debug.js';
 import { detectVoiceSupport } from './support.js';
 import { getSpeechLang, t } from '../i18n/index.js';
 import { pref } from '../state/prefs.js';
@@ -30,13 +31,14 @@ export const micMode = () => (pref('micMode', 'tap') === 'hold' ? 'hold' : 'tap'
 // 'speech' (the built-in mic) or 'keyboard' (the mic opens the phone keyboard's dictation).
 let voicePath = support.mode;
 
-// What each recognizer error means for the chemist (shown and said once the mic is off).
-function errorMessage(code) {
+// What each recognizer error means for the chemist: every code gets a visible message (toast + caption).
+export function errorMessage(code) {
   if (code === 'not-allowed') return t('micErrNotAllowed');
-  if (code === 'service-not-allowed') return support.ios ? t('micErrDictationOff') : t('micErrNotAllowed');
+  if (code === 'service-not-allowed') return support.ios ? t('micErrDictationOff') : t('micErrServiceBlocked');
   if (code === 'no-speech') return t('micErrNoSpeech');
   if (code === 'network') return t('micErrNetwork');
   if (code === 'audio-capture') return t('micErrNoMic');
+  if (code === 'aborted') return t('micErrAborted');
   return t('micError', { code });
 }
 
@@ -48,27 +50,31 @@ export const micCtl = SpeechRec ? Mic.createMic({
   lang: () => (getSpeechLang()),
   streamMs: 700,   // fast counter speech: each finished phrase is billed while the mic stays on
   beforeStart: () => stopSpeaking(),   // never talk over the chemist; nothing queued is said afterwards
+  onEvent: (name, detail) => debugLog('sr ' + name, detail),
   onLive: text => (ui.micTest ? ui.micTest.live(text) : text ? showHeard(text) : showListening(t('listening'))),
   onState: st => {
     state.listening = st.on;
     setMicUI(st.on, st.limitMs);
-    if (st.on) { $('mic-blocked').hidden = true; voiceOut.beep('start'); showListening(t('listening')); }
+    // (No start beep on phones: playing a sound while the recognizer opens the mic can make it give up.)
+    if (st.on) { $('mic-blocked').hidden = true; if (!support.mobile) voiceOut.beep('start'); showListening(t('listening')); }
     else { voiceOut.beep('stop'); showCaption(); }
   },
   onText: (text, alts) => (ui.micTest ? ui.micTest.final(text) : handleText(text, alts)),
   onError: code => {
     const msg = errorMessage(code);
-    if (code === 'not-allowed' || code === 'service-not-allowed') { $('mic-blocked').hidden = false; showToast(msg, 'error'); }
-    else if (code !== 'aborted' && code !== 'no-speech') showToast(msg, 'error');
-    if (code !== 'aborted') say(msg);
+    debugLog('shown error', code + ' -> ' + msg);
+    if (code === 'not-allowed' || code === 'service-not-allowed') $('mic-blocked').hidden = false;
+    showToast(msg, code === 'no-speech' || code === 'aborted' ? 'warn' : 'error');
+    say(msg);
   },
   // The browser's mic failed twice in a row: from now on the mic opens the keyboard's dictation.
-  onUnavailable: () => { voicePath = 'keyboard'; showToast(t('kbdMicHint'), 'info'); }
+  onUnavailable: reason => { voicePath = 'keyboard'; debugLog('path', 'keyboard (built-in mic failed twice: ' + reason + ')'); showToast(t('kbdMicHint'), 'info'); }
 }) : null;
 
 // The mic tapped where the browser cannot listen: the box + phone keyboard, and how to speak into it.
 function keyboardDictation() {
   startKeyboardDictation();                 // synchronous focus: the keyboard opens
+  debugLog('keyboard dictation', 'box focused: ' + (document.activeElement && document.activeElement.id));
   showListening(t('kbdMicHint'));
   say(t('kbdMicHint'), true);
 }
@@ -96,6 +102,8 @@ export function setMicUI(on, limitMs) {
 // Wire up the mic button and the keys. Without built-in speech the mic still shows: it opens keyboard dictation.
 export function setupMic() {
   const mic = $('mic');
+  setupDebugPanel({ support, lang: getSpeechLang, path: () => (micCtl ? voicePath : 'keyboard (no built-in speech here)') });
+  debugLog('path', voicePath + (support.ios ? ' (iOS: the keyboard 🎤 is used)' : ''));
   // WhatsApp / Instagram in-app browser: "For voice, open in Chrome/Safari." (closable)
   const banner = $('inapp-banner');
   if (banner && support.inApp) {
@@ -108,17 +116,21 @@ export function setupMic() {
   const useKeyboard = () => voicePath === 'keyboard' || !micCtl;
 
   mic.addEventListener('pointerdown', e => {
+    debugLog('tap', 'pointerdown ' + (e.pointerType || ''));
     if (e.button !== undefined && e.button !== 0) return;   // left button / touch only
     e.preventDefault();                                     // no text selection or focus jump
     if (!useKeyboard() && micMode() === 'hold') micCtl.press();
   });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach(type => mic.addEventListener(type, () => {
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(type => mic.addEventListener(type, e => {
+    if (type !== 'pointerleave') debugLog('tap', type + ' ' + (e.pointerType || ''));
     if (!useKeyboard() && micMode() === 'hold') micCtl.release();
   }));
   // Tap mode: one click toggles — synchronously, straight into recognition.start() (phones need the tap's gesture).
+  // A tap on a touch screen ends in this click too (pointerdown's preventDefault does not stop it).
   mic.addEventListener('click', () => {
+    debugLog('tap', 'click -> ' + (useKeyboard() ? 'keyboard dictation' : micMode() === 'tap' ? (micCtl.isOn() ? 'stop' : 'start') : 'hold mode'));
     if (useKeyboard()) { keyboardDictation(); setMicUI(false); return; }
-    if (micMode() === 'tap') micCtl.toggle();
+    if (micMode() === 'tap') micCtl.toggle();   // synchronous: toggle() -> start() -> recognition.start(), no await
   });
   mic.addEventListener('contextmenu', e => e.preventDefault());   // no long-press menu on mobile
   mic.addEventListener('selectstart', e => e.preventDefault());

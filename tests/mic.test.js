@@ -262,12 +262,14 @@ function W(ua, extra) {
 }
 const pick = r => [r.mode, r.mobile, r.ios, r.inApp];
 
-test('feature detection: built-in mic on Android Chrome, iPhone Safari and desktop Chrome', () => {
+test('feature detection: built-in mic on Android Chrome and desktop Chrome', () => {
   eq(pick(S.detectVoiceSupport(W(UA.androidChrome))), ['speech', true, false, false], 'Android Chrome');
-  eq(pick(S.detectVoiceSupport(W(UA.iphoneSafari))), ['speech', true, true, false], 'iPhone Safari');
   eq(pick(S.detectVoiceSupport(W(UA.desktopChrome))), ['speech', false, false, false], 'desktop Chrome');
+});
+test('feature detection: every iPhone / iPad browser uses the keyboard 🎤 (built-in recognition is unreliable on iOS)', () => {
+  eq(pick(S.detectVoiceSupport(W(UA.iphoneSafari))), ['keyboard', true, true, false], 'iPhone Safari');
   eq(pick(S.detectVoiceSupport(W(UA.ipadDesktopMode, { navigator: { userAgent: UA.ipadDesktopMode, maxTouchPoints: 5 } }))),
-    ['speech', true, true, false], 'iPad asking for the desktop site');
+    ['keyboard', true, true, false], 'iPad asking for the desktop site');
 });
 test('feature detection: keyboard dictation on iPhone Chrome, Firefox, Samsung Internet, WhatsApp / Instagram, http, no API', () => {
   eq(S.detectVoiceSupport(W(UA.iphoneChrome)).mode, 'keyboard', 'iPhone Chrome');
@@ -366,6 +368,26 @@ test('mobile: a fatal error twice -> onUnavailable (e.g. iPhone with Siri dictat
   mic.toggle(); fail(made[0], 'service-not-allowed');
   mic.toggle(); fail(made[1], 'service-not-allowed');
   eq(unavailable, ['service-not-allowed']);
+});
+
+test('every error code reaches onError, "aborted" too unless the chemist stopped it; all events go to onEvent', () => {
+  const events = [];
+  const { mic, made, errors } = mobileSetup({ mobile: false, onEvent: (n, d) => events.push(n) });
+  mic.toggle();
+  made[0].onstart(); made[0].onaudiostart(); made[0].onsoundstart(); made[0].onspeechstart(); made[0].onnomatch();
+  fail(made[0], 'aborted');                         // the browser aborted by itself
+  eq(errors, ['aborted'], 'aborted by the browser is shown');
+  eq(events, ['start() called', 'start', 'audiostart', 'soundstart', 'speechstart', 'nomatch', 'error', 'end'], 'events');
+  mic.toggle();
+  made[1].onerror({ error: 'aborted' });
+  mic.toggle();                                     // the chemist tapped off
+  eq(errors, ['aborted', 'no-speech'], 'aborted after our own stop is not an error (nothing said: "Kuch suna nahi")');
+  for (const code of ['not-allowed', 'service-not-allowed', 'network', 'no-speech', 'audio-capture']) {
+    const x = mobileSetup({ mobile: false });
+    x.mic.toggle();
+    fail(x.made[0], code);
+    eq(x.errors, [code], code);
+  }
 });
 
 console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`);

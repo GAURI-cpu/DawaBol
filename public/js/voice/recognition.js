@@ -103,7 +103,9 @@ function createMic(env) {
     if (!s || s.delivered) return;
     s.delivered = true;
     clearT(s.streamTimer);
-    if (s.error && s.error !== 'aborted') { if (env.onError) env.onError(s.error); return; }
+    // "aborted" after our own stop (a tap, the app going to the background) is not an error; any other is shown.
+    const ownStop = ['tap', 'release', 'hidden', 'dialog', 'cancel'].includes(s.reason);
+    if (s.error && !(s.error === 'aborted' && ownStop)) { if (env.onError) env.onError(s.error); return; }
     const { text, alts } = unsent(s, true);
     markSent(s);
     if (text) emit(text, alts);
@@ -154,7 +156,17 @@ function createMic(env) {
     r.continuous = !mobile;
     r.interimResults = true;
     r.maxAlternatives = 5;   // misheard names: the app scores every alternative (voice/reading.js)
+    // Every browser event goes to env.onEvent (the ?debug=1 panel shows them on the phone).
+    const ev = (name, detail) => { if (env.onEvent) env.onEvent(name, detail === undefined ? '' : detail); };
+    ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend'].forEach(name => {
+      r['on' + name] = () => ev(name);
+    });
+    r.onnomatch = () => ev('nomatch');
     r.onresult = e => {
+      if (env.onEvent) {
+        const last = e.results[e.results.length - 1];
+        ev('result', (last && last.isFinal ? 'final: ' : 'interim: ') + (last && last[0] ? last[0].transcript : ''));
+      }
       if (s.delivered || rec !== r) return;    // a late result of a finished session or run
       const finals = [], altsList = [];
       let interim = '';
@@ -186,8 +198,9 @@ function createMic(env) {
         s.streamTimer = s.interim.trim() || !unsent(s, false).text ? null : setT(() => flush(s), streamMs);
       }
     };
-    r.onerror = e => { if (!s.delivered && rec === r) s.error = e && e.error; };
+    r.onerror = e => { ev('error', (e && e.error) + (e && e.message ? ' — ' + e.message : '')); if (!s.delivered && rec === r) s.error = e && e.error; };
     r.onend = () => {
+      ev('end');
       if (s.delivered || rec !== r) return;    // a second onend, or an old run
       const quick = !runHeard && now() - runStarted < QUICK_END_MS;
       s.quickEnds = quick ? s.quickEnds + 1 : 0;
@@ -213,8 +226,10 @@ function createMic(env) {
       if (!s.heardAny && (FATAL.has(s.error) || (s.reason === 'ended' && quick))) failed(s.error || 'ended');
       deliver(s);
     };
+    ev('start() called', 'lang=' + r.lang + ' continuous=' + r.continuous);
     try { r.start(); }
     catch (err) {
+      ev('start() threw', err && err.message ? err.message : String(err));
       failed('start');
       if (env.onError) env.onError(err && err.message ? err.message : 'start');
       return false;

@@ -76,6 +76,8 @@ export default {
   kbdMicHint: "Tap 🎤 on your keyboard and speak.",
   kbdMicLabel: "Tap, then 🎤 on your keyboard",
   inAppBanner: "For voice, open in Chrome/Safari.",
+  micErrAborted: "Listening stopped. Tap the mic to try again.",
+  micErrServiceBlocked: "Voice is turned off in this browser. You can type or use the keyboard 🎤.",
   learned: "Remembered: {spoken} → {name}",
   noSpeech: "Could not hear clearly, please say it again",
   micDenied: "The microphone is blocked. Allow mic access from the icon in the address bar, then try again.",

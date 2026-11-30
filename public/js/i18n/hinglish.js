@@ -76,6 +76,8 @@ export default {
   kbdMicHint: "Keyboard ka 🎤 tap karke boliye.",
   kbdMicLabel: "Tap karein, phir keyboard ka 🎤",
   inAppBanner: "Awaaz ke liye Chrome/Safari mein kholiye.",
+  micErrAborted: "Sunna ruk gaya. Mic phir se tap karein.",
+  micErrServiceBlocked: "Is browser mein awaaz band hai. Type karein ya keyboard ka 🎤 use karein.",
   learned: "Yaad rakh liya: {spoken} → {name}",
   noSpeech: "Awaaz saaf nahi aayi, dobara boliye",
   micDenied: "Mic band hai. Address bar ke icon se mic ki permission dein, phir dobara try karein.",

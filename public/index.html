@@ -17,6 +17,13 @@
     var t = p === "light" || (p === "auto" && window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", t); document.documentElement.setAttribute("data-theme-pref", p);
     var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", t === "light" ? "#FFFFFF" : "#03120D"); })();</script>
+  <!-- ?debug=1: collect JS errors from the very first moment (even while modules load); voice/debug.js shows them. -->
+  <script>(function () { if (!/[?&]debug=1/.test(location.search)) return;
+    var d = window.__pharmiDebug = { t0: Date.now(), log: [], subs: [], add: function (type, msg) {
+      var e = { at: Date.now(), type: type, msg: String(msg) }; d.log.push(e); if (d.log.length > 400) d.log.shift();
+      d.subs.forEach(function (f) { try { f(e); } catch (x) {} }); } };
+    window.addEventListener("error", function (e) { d.add("js-error", (e.message || e) + (e.filename ? " @ " + e.filename.split("/").pop() + ":" + e.lineno : "")); });
+    window.addEventListener("unhandledrejection", function (e) { var r = e.reason; d.add("promise", r && (r.stack || r.message) || r); }); })();</script>
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/components.css">
